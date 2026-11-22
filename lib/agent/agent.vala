@@ -1463,14 +1463,16 @@ namespace Frida.Agent {
 				case DBusMessageType.ERROR:
 					if (!incoming && !connection.is_closed ()) {
 						lock (pending_calls) {
-							pending_calls--;
-							var operation = pending_close;
-							if (pending_calls == 0 && operation != null) {
-								pending_close = null;
-								schedule_idle (() => {
-									operation.resolve (true);
-									return false;
-								});
+							if (pending_calls != 0) {
+								pending_calls--;
+								var operation = pending_close;
+								if (pending_calls == 0 && operation != null) {
+									pending_close = null;
+									schedule_idle (() => {
+										operation.resolve (true);
+										return false;
+									});
+								}
 							}
 						}
 					}
