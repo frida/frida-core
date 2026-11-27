@@ -2885,6 +2885,21 @@ namespace Frida {
 					unowned uint8[] data = (uint8[]) val.get_data ();
 					builder.add_uuid_value (data[:16]);
 					break;
+				case "double":
+					switch (val.classify ()) {
+						case DOUBLE:
+							builder.add_double_value (val.get_double ());
+							break;
+						case INT64:
+							builder.add_double_value ((double) val.get_int64 ());
+							break;
+						case UINT64:
+							builder.add_double_value ((double) val.get_uint64 ());
+							break;
+						default:
+							throw new Error.INVALID_ARGUMENT ("Invalid double: %s", (string) val.get_type ().peek_string ());
+					}
+					break;
 				default:
 					throw new Error.INVALID_ARGUMENT ("Unsupported type: %s", type);
 			}
