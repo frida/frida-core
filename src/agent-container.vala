@@ -169,6 +169,11 @@ namespace Frida {
 		public async void destroy (Cancellable? cancellable) throws IOError {
 			provider.opened.disconnect (on_session_opened);
 			provider.closed.disconnect (on_session_closed);
+
+			try {
+				yield unload (cancellable);
+			} catch (GLib.Error unload_error) {
+			}
 			provider = null;
 
 			try {
