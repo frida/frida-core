@@ -45,6 +45,24 @@ func bundleFormatFromNick(s string) (BundleFormat, error) {
 	}
 }
 
+type PatternDecodeMode int
+
+const (
+	PatternDecodeFull PatternDecodeMode = iota
+	PatternDecodeMeasure
+)
+
+func patternDecodeModeFromNick(s string) (PatternDecodeMode, error) {
+	switch s {
+	case "full":
+		return PatternDecodeFull, nil
+	case "measure":
+		return PatternDecodeMeasure, nil
+	default:
+		return 0, fmt.Errorf("unknown pattern decode mode: %q", s)
+	}
+}
+
 func platformFromFrida(s string) esbuild.Platform {
 	switch s {
 	case "gum":

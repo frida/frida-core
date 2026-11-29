@@ -1020,6 +1020,50 @@ struct Pair {
 	}
 }
 
+func TestMeasure(t *testing.T) {
+	const source = `
+fn describe(ref auto frame) {
+	return "frame";
+};
+struct Frame {
+	u8 length;
+	std::assert(length != 0, "empty frame");
+	u8 payload[length];
+} [[format("describe")]];
+struct Frames {
+	Frame frames[3];
+};
+`
+	module, diagnostics := Compile(source)
+	if len(diagnostics) > 0 {
+		t.Fatal(diagnostics)
+	}
+	frame := findType(module, "Frame")
+	data := []byte{2, 7, 8, 3, 9}
+	if decoded := DecodeWith(module, Targets[0], frame, data, 0x1000, 0, nil); decoded.Formatted != "frame" || len(decoded.Fields) != 2 {
+		t.Fatalf("unexpected decoded frame: %s", decoded)
+	}
+	measured := Measure(module, Targets[0], frame, data, 0x1000, 0, nil)
+	if *measured.Size != 3 || measured.Status != StatusComplete {
+		t.Errorf("the frame should measure three bytes: %+v", measured)
+	}
+	if measured.Fields != nil || measured.Formatted != "" {
+		t.Errorf("only the root should be kept, unformatted: %+v", measured)
+	}
+	if next := Measure(module, Targets[0], frame, data, 0x1000, 3, nil); *next.Size != 4 || next.Status != StatusTruncated ||
+		next.Address != "0x1003" {
+		t.Errorf("the next frame should be cut short, though its size is known: %+v", next)
+	}
+	if empty := Measure(module, Targets[0], frame, []byte{0}, 0, 0, nil); empty.Error != "assertion failed: empty frame" ||
+		empty.Status != StatusFailed {
+		t.Errorf("an empty frame should fail: %+v", empty)
+	}
+	if frames := Measure(module, Targets[0], findType(module, "Frames"), []byte{1, 7, 1, 8, 0}, 0, 0, nil); frames.Error !=
+		"assertion failed: empty frame" {
+		t.Errorf("an empty frame within should fail the whole: %+v", frames)
+	}
+}
+
 func TestDecodeArrayIndexInsideElement(t *testing.T) {
 	const source = `
 struct Entry {

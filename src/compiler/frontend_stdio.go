@@ -39,6 +39,7 @@ type BackendRequest struct {
 	Arch             string         `json:"arch,omitempty"`
 	Pattern          int            `json:"pattern,omitempty"`
 	Function         string         `json:"function,omitempty"`
+	Mode             string         `json:"mode,omitempty"`
 }
 
 type BackendEvent struct {
@@ -336,7 +337,11 @@ func decodePatternRequest(req BackendRequest) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return decodePattern(patternQueryFromRequest(req), req.TypeName, data, address, req.Offset, req.Inputs)
+	mode, err := patternDecodeModeFromNick(req.Mode)
+	if err != nil {
+		return "", err
+	}
+	return decodePattern(patternQueryFromRequest(req), req.TypeName, data, address, req.Offset, req.Inputs, mode)
 }
 
 func callPatternFunctionRequest(req BackendRequest) (string, error) {

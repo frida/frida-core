@@ -595,7 +595,7 @@ namespace Frida {
 		}
 
 		internal async PatternValue decode_value (string project_root, string entrypoint, string platform, string arch,
-				string? defines, string type_name, Bytes data, uint64 address, PatternDecodeOptions? options,
+				string? defines, string type_name, Bytes data, uint64 address, PatternDecodeOptions? options, PatternDecodeMode mode,
 				Cancellable? cancellable) throws Error, IOError {
 			CompilerBackend.check_available ();
 
@@ -610,7 +610,7 @@ namespace Frida {
 			};
 
 			CompilerBackend.Patterns.decode (project_root, entrypoint, type_name, data.get_data (), address, opts.offset, platform,
-				arch, defines, PatternJson.serialize_inputs (opts), (owned) on_result);
+				arch, defines, PatternJson.serialize_inputs (opts), mode, (owned) on_result);
 			yield;
 
 			if (error_message != null)
@@ -784,7 +784,7 @@ namespace Frida {
 		public async PatternValue decode (string type_name, Bytes data, uint64 address, PatternDecodeOptions? options = null,
 				Cancellable? cancellable = null) throws Error, IOError {
 			return yield compiler.decode_value (project_root, entrypoint, platform, arch, defines, type_name, data, address,
-				options, cancellable);
+				options, PatternDecodeMode.FULL, cancellable);
 		}
 
 		public PatternValue decode_sync (string type_name, Bytes data, uint64 address, PatternDecodeOptions? options = null,
@@ -805,6 +805,44 @@ namespace Frida {
 
 			protected override async PatternValue perform_operation () throws Error, IOError {
 				return yield parent.decode (type_name, data, address, options, cancellable);
+			}
+		}
+
+		/**
+		 * Decodes @data as an instance of @type_name, but returns only the
+		 * value itself: its size, status, error and scalar, without fields,
+		 * elements, formatting or a visualizer.
+		 *
+		 * @param type_name the type to measure
+		 * @param data the bytes to measure
+		 * @param address the address @data was read from
+		 * @param options the values to decode with
+		 * @return the value, without anything below it
+		 */
+		public async PatternValue measure (string type_name, Bytes data, uint64 address, PatternDecodeOptions? options = null,
+				Cancellable? cancellable = null) throws Error, IOError {
+			return yield compiler.decode_value (project_root, entrypoint, platform, arch, defines, type_name, data, address,
+				options, PatternDecodeMode.MEASURE, cancellable);
+		}
+
+		public PatternValue measure_sync (string type_name, Bytes data, uint64 address, PatternDecodeOptions? options = null,
+				Cancellable? cancellable = null) throws Error, IOError {
+			var task = create<MeasureTask> ();
+			task.type_name = type_name;
+			task.data = data;
+			task.address = address;
+			task.options = options;
+			return task.execute (cancellable);
+		}
+
+		private class MeasureTask : PatternModuleTask<PatternValue> {
+			public string type_name;
+			public Bytes data;
+			public uint64 address;
+			public PatternDecodeOptions? options;
+
+			protected override async PatternValue perform_operation () throws Error, IOError {
+				return yield parent.measure (type_name, data, address, options, cancellable);
 			}
 		}
 
@@ -865,8 +903,8 @@ namespace Frida {
 	}
 
 	/**
-	 * Options for {@link PatternModule.decode} and
-	 * {@link PatternModule.call_function}.
+	 * Options for {@link PatternModule.decode}, {@link PatternModule.measure}
+	 * and {@link PatternModule.call_function}.
 	 */
 	public sealed class PatternDecodeOptions : Object {
 		/**
@@ -886,6 +924,15 @@ namespace Frida {
 			get;
 			set;
 			default = make_parameters_dict ();
+		}
+	}
+
+	internal enum PatternDecodeMode {
+		FULL,
+		MEASURE;
+
+		public string to_nick () {
+			return Marshal.enum_to_nick<PatternDecodeMode> (this);
 		}
 	}
 
@@ -2754,7 +2801,8 @@ namespace Frida {
 
 			[CCode (has_target = false)]
 			private delegate void DecodeFunc (string project_root, string entrypoint, string type_name, uint8[] data, uint64 address,
-				uint64 offset, string platform, string arch, string? defines, string? inputs, owned PatternResultFunc on_result);
+				uint64 offset, string platform, string arch, string? defines, string? inputs, PatternDecodeMode mode,
+				owned PatternResultFunc on_result);
 
 			[CCode (has_target = false)]
 			private delegate void CallFunc (string project_root, string entrypoint, string type_name, uint8[] data, uint64 address,
@@ -2844,10 +2892,10 @@ namespace Frida {
 		}
 
 		private static void executable_patterns_decode (string project_root, string entrypoint, string type_name, uint8[] data,
-				uint64 address, uint64 offset, string platform, string arch, string? defines, string? inputs,
+				uint64 address, uint64 offset, string platform, string arch, string? defines, string? inputs, PatternDecodeMode mode,
 				owned PatternResultFunc on_result) {
 			backend_process.decode_pattern (project_root, entrypoint, type_name, data, address, offset, platform, arch, defines,
-				inputs, (owned) on_result);
+				inputs, mode, (owned) on_result);
 		}
 
 		private static void executable_patterns_call (string project_root, string entrypoint, string type_name, uint8[] data,
@@ -3166,7 +3214,7 @@ namespace Frida {
 			}
 
 			public void decode_pattern (string project_root, string entrypoint, string type_name, uint8[] data, uint64 address,
-					uint64 offset, string platform, string arch, string? defines, string? inputs,
+					uint64 offset, string platform, string arch, string? defines, string? inputs, PatternDecodeMode mode,
 					owned PatternResultFunc on_result) {
 				try {
 					ensure_started ();
@@ -3180,7 +3228,7 @@ namespace Frida {
 				pending_pattern_requests[request_id] = new PendingPatternRequest ((owned) on_result);
 
 				post_message (make_patterns_decode_request (request_id, project_root, entrypoint, type_name, data, address, offset,
-					platform, arch, defines, inputs));
+					platform, arch, defines, inputs, mode));
 			}
 
 			public void call_pattern_function (string project_root, string entrypoint, string type_name, uint8[] data,
@@ -3368,10 +3416,14 @@ namespace Frida {
 			}
 
 			private static string make_patterns_decode_request (uint id, string project_root, string entrypoint, string type_name,
-					uint8[] data, uint64 address, uint64 offset, string platform, string arch, string? defines, string? inputs) {
+					uint8[] data, uint64 address, uint64 offset, string platform, string arch, string? defines, string? inputs,
+					PatternDecodeMode mode) {
 				var builder = begin_patterns_data_request ("patterns:decode", id, project_root, entrypoint, type_name, data, address,
 					offset, platform, arch, defines, inputs);
-				builder.end_object ();
+				builder
+					.set_member_name ("mode")
+					.add_string_value (mode.to_nick ())
+					.end_object ();
 
 				return Json.to_string (builder.get_root (), false);
 			}

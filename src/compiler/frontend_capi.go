@@ -17,6 +17,11 @@ typedef enum {
   FRIDA_BUNDLE_IIFE,
 } FridaBundleFormat;
 
+typedef enum {
+  FRIDA_PATTERN_DECODE_FULL,
+  FRIDA_PATTERN_DECODE_MEASURE,
+} FridaPatternDecodeMode;
+
 typedef void (* FridaBuildCompleteFunc) (char * bundle, char * error_message, void * user_data);
 typedef void (* FridaWatchReadyFunc) (uintptr_t session_handle, char * error_message, void * user_data);
 typedef void (* FridaStartingFunc) (void * user_data);
@@ -376,8 +381,8 @@ func _frida_compiler_backend_patterns_describe(cProjectRoot, cEntrypoint, cPlatf
 
 //export _frida_compiler_backend_patterns_decode
 func _frida_compiler_backend_patterns_decode(cProjectRoot, cEntrypoint, cTypeName *C.char, cData *C.uint8_t, dataLength C.int,
-	address, offset C.uint64_t, cPlatform, cArch, cDefines, cInputs *C.char, onResultFn C.FridaPatternResultFunc,
-	onResultData unsafe.Pointer, onResultDataDestroy C.FridaDestroyFunc) {
+	address, offset C.uint64_t, cPlatform, cArch, cDefines, cInputs *C.char, mode C.FridaPatternDecodeMode,
+	onResultFn C.FridaPatternResultFunc, onResultData unsafe.Pointer, onResultDataDestroy C.FridaDestroyFunc) {
 	query := patternQueryFromC(cProjectRoot, cEntrypoint, cPlatform, cArch, cDefines)
 	typeName := C.GoString(cTypeName)
 	data := C.GoBytes(unsafe.Pointer(cData), dataLength)
@@ -387,7 +392,7 @@ func _frida_compiler_backend_patterns_decode(cProjectRoot, cEntrypoint, cTypeNam
 	go func() {
 		defer onResult.Dispose()
 
-		result, err := decodePattern(query, typeName, data, uint64(address), int(offset), inputs)
+		result, err := decodePattern(query, typeName, data, uint64(address), int(offset), inputs, PatternDecodeMode(mode))
 		invokePatternResultFunc(onResult, result, err)
 	}()
 }

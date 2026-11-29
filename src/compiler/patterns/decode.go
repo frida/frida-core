@@ -117,6 +117,17 @@ func DecodeType(module *Module, diagnostics []Diagnostic, typeName string, data 
 	return string(encoded), err
 }
 
+func MeasureType(module *Module, diagnostics []Diagnostic, typeName string, data []byte, address uint64, offset int, target Target,
+	inputs map[string]any) (string, error) {
+	t, err := lookupType(module, diagnostics, typeName)
+	if err != nil {
+		return "", err
+	}
+	value := Measure(module, target, t, data, address, offset, inputs)
+	encoded, err := json.Marshal(value)
+	return string(encoded), err
+}
+
 func CallFunctionSource(source string, typeName string, data []byte, address uint64, target Target, inputs map[string]any, patternID int,
 	functionName string) (string, error) {
 	module, diagnostics := Compile(source)
@@ -160,6 +171,12 @@ func DecodeWith(module *Module, target Target, t Type, data []byte, address uint
 	root := d.decode("", t, offset, nil)
 	d.format()
 	identify(root)
+	return root
+}
+
+func Measure(module *Module, target Target, t Type, data []byte, address uint64, offset int, inputs map[string]any) *DecodedValue {
+	root := newDecoder(module, target, data, address, inputs).decode("", t, offset, nil)
+	root.Fields, root.Elements, root.Visualizer = nil, nil, nil
 	return root
 }
 

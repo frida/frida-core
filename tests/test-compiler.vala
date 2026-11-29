@@ -747,6 +747,13 @@ struct Image { u8 magic[2]; u8 width; };
 				assert (truncated.status == PatternValueStatus.TRUNCATED && truncated.error == null);
 				assert (truncated.fields.get (3).value == null);
 
+				var measured = yield module.measure ("Player", new Bytes (data), 0x1000);
+				assert (measured.size == 32 && measured.status == PatternValueStatus.COMPLETE && measured.error == null);
+				assert (measured.fields.size () == 0);
+				var measured_short = yield module.measure ("Player", new Bytes (data[:20]), 0x1000, offset_options);
+				assert (measured_short.address == 0x1002 && measured_short.size == 32 &&
+					measured_short.status == PatternValueStatus.TRUNCATED);
+
 				try {
 					yield module.decode ("Nope", new Bytes (data), 0);
 					assert_not_reached ();

@@ -31,12 +31,17 @@ func describePatterns(query patternQuery) (string, error) {
 	return patterns.DescribeModule(c.module, c.diagnostics, c.target, c.display), nil
 }
 
-func decodePattern(query patternQuery, typeName string, data []byte, address uint64, offset int, inputs map[string]any) (string, error) {
+func decodePattern(query patternQuery, typeName string, data []byte, address uint64, offset int, inputs map[string]any,
+	mode PatternDecodeMode) (string, error) {
 	c, err := query.compile()
 	if err != nil {
 		return "", err
 	}
-	result, err := patterns.DecodeType(c.module, c.diagnostics, typeName, data, address, offset, c.target, inputs)
+	decode := patterns.DecodeType
+	if mode == PatternDecodeMeasure {
+		decode = patterns.MeasureType
+	}
+	result, err := decode(c.module, c.diagnostics, typeName, data, address, offset, c.target, inputs)
 	return result, c.displayError(err)
 }
 
