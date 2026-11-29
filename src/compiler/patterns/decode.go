@@ -822,14 +822,8 @@ func (d *decoder) decodeBitfield(value *DecodedValue, t *Bitfield, offset int, p
 		value.Truncated = true
 		return
 	}
-	storage := uint64(0)
-	for i := 0; i != size; i++ {
-		index := i
-		if d.littleEndian {
-			index = size - 1 - i
-		}
-		storage = storage<<8 | uint64(bytes[index])
-	}
+	bigEndian := d.byteOrder(t.Order) == binary.BigEndian
+	storage := bitfieldStorage(bytes, bigEndian)
 	value.Value = integerJSON(storage, false)
 	value.ValueKind = "uint"
 	value.raw = storage
@@ -838,7 +832,6 @@ func (d *decoder) decodeBitfield(value *DecodedValue, t *Bitfield, offset int, p
 	f.bits = true
 	f.bitfield = t
 	value.frame = f
-	bigEndian := d.byteOrder(t.Order) == binary.BigEndian
 	for _, member := range t.Members {
 		if member.Name == "" {
 			continue
@@ -905,12 +898,7 @@ func (d *decoder) decodeBitfieldBits(value *DecodedValue, t *Bitfield, offset in
 	}
 	size := (f.bitCursor + 7) / 8
 	value.Size = &size
-	storage := uint64(0)
-	for i := 0; i != min(size, 8); i++ {
-		if b, available := d.bytes(offset+i, 1); available {
-			storage |= uint64(b[0]) << (8 * i)
-		}
-	}
+	storage := bitfieldStorage(d.bytesOrZeros(offset, min(size, 8)), d.byteOrder(t.Order) == binary.BigEndian)
 	value.Value = integerJSON(storage, false)
 	value.ValueKind = "uint"
 }
@@ -1309,6 +1297,18 @@ func (d *decoder) decodeNestedBitfield(name string, t *Bitfield, parent *frame) 
 	d.decodeBitfieldBits(node, t, offset, startBit, parent)
 	parent.bitCursor += node.Bits
 	return node
+}
+
+func bitfieldStorage(bytes []byte, bigEndian bool) uint64 {
+	storage := uint64(0)
+	for i := range bytes {
+		index := i
+		if !bigEndian {
+			index = len(bytes) - 1 - i
+		}
+		storage = storage<<8 | uint64(bytes[index])
+	}
+	return storage
 }
 
 func extractBits(bytes []byte, position int, width int, bigEndian bool) uint64 {

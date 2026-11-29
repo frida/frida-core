@@ -332,6 +332,39 @@ struct File {
 	}
 }
 
+func TestDecodeBitfieldValueInItsByteOrder(t *testing.T) {
+	const source = `
+#pragma endian big
+bitfield StreamIdentifier {
+	reserved : 1;
+	id : 31;
+} [[bitfield_order(0, 32)]];
+bitfield Header {
+	fin : 1;
+	opcode : 7;
+	if (fin) {
+		length : 8;
+	}
+};
+struct Frame {
+	StreamIdentifier stream;
+	Header header;
+};
+`
+	decoded, err := DecodeSource(source, "Frame", []byte{0, 0, 0, 1, 0x81, 0x07}, 0, Targets[0], nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, expected := range []string{
+		`"name":"stream","type":"StreamIdentifier","address":"0x0","offset":0,"size":4,"value":1,`,
+		`"name":"header","type":"Header","address":"0x4","offset":4,"size":2,"value":33031,`,
+	} {
+		if !strings.Contains(decoded, expected) {
+			t.Errorf("a bitfield's value should be read in its byte order, as its members are: %s", decoded)
+		}
+	}
+}
+
 func TestDecodeEnumOverEncodedValue(t *testing.T) {
 	const source = `
 fn varint_value(ref auto value) {
