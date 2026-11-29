@@ -1826,6 +1826,15 @@ namespace Frida {
 		}
 
 		/**
+		 * Why the value, or something decoded within it, could not be
+		 * decoded: the message from where it failed.
+		 */
+		public string? error {
+			get;
+			construct;
+		}
+
+		/**
 		 * The section the value lives in: 0 for the decoded data, and a
 		 * pattern-created section otherwise, where the address is an
 		 * offset into that section.
@@ -1846,7 +1855,7 @@ namespace Frida {
 		internal PatternValue (uint id, string name, string type_name, uint64 address, uint64 offset, int64 size, Variant? value,
 				string? label, string? display_name, string? formatted, string? comment, string? color, bool hidden, bool inlined,
 				bool sealed, int bit_offset, uint bits, int64 count, PatternValueList fields, PatternValueList elements,
-				bool truncated, uint64 section, PatternVisualizer? visualizer) {
+				bool truncated, string? error, uint64 section, PatternVisualizer? visualizer) {
 			Object (
 				id: id,
 				name: name,
@@ -1869,6 +1878,7 @@ namespace Frida {
 				fields: fields,
 				elements: elements,
 				truncated: truncated,
+				error: error,
 				section: section,
 				visualizer: visualizer
 			);
@@ -1917,6 +1927,8 @@ namespace Frida {
 				dict.insert_value ("elements", values_to_variant (elements));
 			if (truncated)
 				dict.insert_value ("truncated", truncated);
+			if (error != null)
+				dict.insert_value ("error", error);
 			if (section != 0)
 				dict.insert_value ("section", section);
 			if (visualizer != null)
@@ -2362,6 +2374,7 @@ namespace Frida {
 			var fields = parse_values (reader, "fields");
 			var elements = parse_values (reader, "elements");
 			bool truncated = read_optional_bool (reader, "truncated");
+			string? error_message = read_optional_string (reader, "error");
 			uint64 section = (uint64) read_optional_int (reader, "section", 0);
 			PatternVisualizer? visualizer = null;
 			if (reader.read_member ("visualizer"))
@@ -2369,7 +2382,7 @@ namespace Frida {
 			reader.end_member ();
 
 			return new PatternValue (id, name, type_name, address, offset, size, value, label, display_name, formatted, comment, color,
-				hidden, inlined, sealed, bit_offset, bits, count, fields, elements, truncated, section, visualizer);
+				hidden, inlined, sealed, bit_offset, bits, count, fields, elements, truncated, error_message, section, visualizer);
 		}
 
 		private PatternVisualizer parse_visualizer (Json.Reader reader) throws Error {
