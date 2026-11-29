@@ -51,6 +51,20 @@ type DecodedValue struct {
 	ending        flow
 	storage       storage
 	parent        *DecodedValue
+	absorber      *DecodedValue
+	own           outcome
+}
+
+type outcome struct {
+	status  Status
+	message string
+}
+
+func (o outcome) worse(status Status, message string) outcome {
+	if status > o.status {
+		return outcome{status, message}
+	}
+	return o
 }
 
 type Status int
@@ -366,11 +380,44 @@ func (d *decoder) refresh(s *section) {
 			} else {
 				fresh.Name = p.node.Name
 			}
-			*p.node = *fresh
-			fresh.pendingFormat = nil
+			p.node.replace(fresh)
 			d.formatting = append(d.formatting, p.node)
 		}
 	})
+}
+
+func (v *DecodedValue) replace(fresh *DecodedValue) {
+	parent, absorber := v.parent, v.absorber
+	*v = *fresh
+	v.parent, v.absorber = parent, absorber
+	for _, children := range [][]*DecodedValue{v.Fields, v.Elements} {
+		for _, child := range children {
+			child.parent = v
+		}
+	}
+	fresh.forwardTo(v)
+	v.report(v.Status, v.Error).settle()
+}
+
+func (v *DecodedValue) forwardTo(live *DecodedValue) {
+	v.pendingFormat = nil
+	v.Status, v.Error = v.own.status, v.own.message
+	v.parent, v.absorber = nil, live
+}
+
+func (v *DecodedValue) settle() {
+	for node := v; node != nil; node = node.report(node.Status, node.Error) {
+		settled := node.own
+		for _, children := range [][]*DecodedValue{node.Fields, node.Elements} {
+			for _, child := range children {
+				settled = settled.worse(child.Status, child.Error)
+			}
+		}
+		if settled.status == node.Status && settled.message == node.Error {
+			return
+		}
+		node.Status, node.Error = settled.status, settled.message
+	}
 }
 
 func (d *decoder) cloneLocal(name string, original *DecodedValue, f *frame) (*DecodedValue, error) {
@@ -692,7 +739,7 @@ func (d *decoder) decodePrimitive(value *DecodedValue, t *Primitive, offset int)
 	value.Size = &size
 	bytes, available := d.bytes(offset, size)
 	if !available {
-		value.Status = StatusTruncated
+		value.truncate()
 		return
 	}
 	value.Value = d.primitiveValue(t, bytes)
@@ -806,7 +853,7 @@ func (d *decoder) decodePointer(value *DecodedValue, t *Pointer, offset int) {
 	value.Size = &size
 	bytes, available := d.bytes(offset, size)
 	if !available {
-		value.Status = StatusTruncated
+		value.truncate()
 		return
 	}
 	order := d.byteOrder(NativeOrder)
@@ -887,7 +934,7 @@ func (d *decoder) decodeBitfield(value *DecodedValue, t *Bitfield, offset int, p
 	value.Size = &size
 	bytes, available := d.bytes(offset, size)
 	if !available {
-		value.Status = StatusTruncated
+		value.truncate()
 		return
 	}
 	bigEndian := d.byteOrder(t.Order) == binary.BigEndian
@@ -1291,11 +1338,17 @@ func (f *frame) bindArguments(params []*Local, args []Value, site *frame) error 
 
 func (v *DecodedValue) fail(err error) {
 	if err == errTruncated {
-		v.raise(StatusTruncated, "")
+		v.truncate()
 		return
 	}
-	v.Status, v.Error = StatusFailed, err.Error()
-	v.parent.raise(StatusFailed, v.Error)
+	v.own = outcome{StatusFailed, err.Error()}
+	v.Status, v.Error = StatusFailed, v.own.message
+	v.report(StatusFailed, v.Error).raise(StatusFailed, v.Error)
+}
+
+func (v *DecodedValue) truncate() {
+	v.own = v.own.worse(StatusTruncated, "")
+	v.raise(StatusTruncated, "")
 }
 
 func (v *DecodedValue) contain(child *DecodedValue) {
@@ -1303,19 +1356,24 @@ func (v *DecodedValue) contain(child *DecodedValue) {
 	v.raise(child.Status, child.Error)
 }
 
+func (v *DecodedValue) absorb(child *DecodedValue) {
+	child.absorber = v
+	v.own = v.own.worse(child.Status, child.Error)
+	v.raise(child.Status, child.Error)
+}
+
 func (v *DecodedValue) raise(status Status, message string) {
-	for node := v; node != nil && node.Status < status; node = node.parent {
+	for node := v; node != nil && node.Status < status; node = node.report(status, message) {
 		node.Status, node.Error = status, message
 	}
 }
 
-func (v *DecodedValue) settle() {
-	v.Status, v.Error = StatusComplete, ""
-	for _, child := range v.Fields {
-		if child.Status > v.Status {
-			v.Status, v.Error = child.Status, child.Error
-		}
+func (v *DecodedValue) report(status Status, message string) *DecodedValue {
+	if v.absorber != nil {
+		v.absorber.own = v.absorber.own.worse(status, message)
+		return v.absorber
 	}
+	return v.parent
 }
 
 func (v *DecodedValue) end(ending flow) {
@@ -1357,8 +1415,10 @@ func (f *frame) placeNestedBitfield(field *Field) error {
 			element := d.decodeNestedBitfield("", Unalias(t.Element).(*Bitfield), f)
 			if i < maxDecodedElements {
 				node.Elements = append(node.Elements, element)
+				node.contain(element)
+			} else {
+				node.absorb(element)
 			}
-			node.contain(element)
 			if element.Error != "" {
 				break
 			}
@@ -1659,8 +1719,10 @@ func (d *decoder) decodeArray(value *DecodedValue, t *Array, offset int, scope *
 		elementValue := d.decode("", t.Element, end, scope)
 		if elementValue.ending != flowContinue && len(value.Elements) < maxDecodedElements {
 			value.Elements = append(value.Elements, elementValue)
+			value.contain(elementValue)
+		} else {
+			value.absorb(elementValue)
 		}
-		value.contain(elementValue)
 		if elementValue.Size == nil {
 			return
 		}
@@ -1697,13 +1759,15 @@ func (d *decoder) decodeWhileArray(value *DecodedValue, t *Array, offset int, sc
 			break
 		}
 		elementValue := d.decode("", t.Element, end, scope)
+		if elementValue.ending != flowContinue && count < maxDecodedElements {
+			value.Elements = append(value.Elements, elementValue)
+			value.contain(elementValue)
+		} else {
+			value.absorb(elementValue)
+		}
 		if elementValue.ending != flowContinue {
-			if count < maxDecodedElements {
-				value.Elements = append(value.Elements, elementValue)
-			}
 			count++
 		}
-		value.contain(elementValue)
 		if elementValue.Size == nil {
 			return
 		}
@@ -1733,7 +1797,7 @@ func (d *decoder) decodeString(value *DecodedValue, t *Array, offset int, count 
 	for count < 0 || i < count {
 		bytes, available := d.bytes(offset+i*unit, unit)
 		if !available {
-			value.Status = StatusTruncated
+			value.truncate()
 			return
 		}
 		i++

@@ -823,6 +823,171 @@ struct Formatted {
 	}
 }
 
+func TestDecodeRewrittenSectionReachesRoot(t *testing.T) {
+	const source = `
+import std.mem;
+fn refuse(u8 value) {
+	if (value == 7) {
+		std::error("cannot format");
+	}
+	return "fine";
+};
+struct Inner {
+	u8 tag [[format("refuse")]];
+};
+struct Pair {
+	u8 first;
+	u8 second;
+};
+struct Formatted {
+	u8 raw[1];
+	std::mem::Section sec = std::mem::create_section("copy");
+	std::mem::set_section_size(sec, 1);
+	Inner inner @ 0 in sec;
+	std::mem::copy_value_to_section(raw, sec, 0);
+};
+struct Shrunk {
+	std::mem::Section sec = std::mem::create_section("copy");
+	std::mem::set_section_size(sec, 2);
+	Pair pair @ 0 in sec;
+	std::mem::set_section_size(sec, 1);
+};
+`
+	module, diagnostics := Compile(source)
+	if len(diagnostics) > 0 {
+		t.Fatal(diagnostics)
+	}
+	if formatted := Decode(module, Targets[0], findType(module, "Formatted"), []byte{7}, 0); formatted.Status != StatusFailed ||
+		formatted.Error != "cannot format" {
+		t.Errorf("an error in a rewritten section should reach the root: %s %q", formatted, formatted.Error)
+	}
+	if shrunk := Decode(module, Targets[0], findType(module, "Shrunk"), nil, 0); shrunk.Status != StatusTruncated {
+		t.Errorf("truncation in a rewritten section should reach the root: %s", shrunk)
+	}
+}
+
+func TestDecodeRewrittenSectionSettlesRoot(t *testing.T) {
+	const source = `
+import std.mem;
+fn refuse(ref auto inner) {
+	if (inner.tag == 7) {
+		std::error("cannot format");
+	}
+	return "fine";
+};
+fn refuse_holder(ref auto holder) {
+	std::error("cannot format holder");
+};
+fn grow(u8 value) {
+	std::mem::set_section_size(1, 2);
+	return "grown";
+};
+struct Inner {
+	u8 tag;
+} [[format("refuse")]];
+struct Pair {
+	u8 first;
+	u8 second;
+};
+struct Grown {
+	std::mem::Section sec = std::mem::create_section("copy");
+	std::mem::set_section_size(sec, 1);
+	Pair pair @ 0 in sec;
+	std::mem::set_section_size(sec, 2);
+};
+struct Recovered {
+	u8 bad[1];
+	u8 good[1];
+	std::mem::Section sec = std::mem::create_section("copy");
+	std::mem::set_section_size(sec, 1);
+	std::mem::copy_value_to_section(bad, sec, 0);
+	Inner inner @ 0 in sec;
+	auto formatted = std::core::formatted_value(inner);
+	std::mem::copy_value_to_section(good, sec, 0);
+};
+struct Named {
+	char text[3];
+	std::mem::Section sec = std::mem::create_section("names");
+	char name[] @ 0 in sec;
+	u8 after;
+	std::mem::copy_value_to_section(text, sec, 0);
+};
+struct Holder {
+	std::mem::Section sec = std::mem::create_section("copy");
+	std::mem::set_section_size(sec, 1);
+	Pair pair @ 0 in sec;
+} [[format("refuse_holder")]];
+struct Root {
+	Holder holder;
+	u8 trigger [[format("grow")]];
+};
+`
+	module, diagnostics := Compile(source)
+	if len(diagnostics) > 0 {
+		t.Fatal(diagnostics)
+	}
+	if grown := Decode(module, Targets[0], findType(module, "Grown"), nil, 0); grown.Status != StatusComplete {
+		t.Errorf("a placement no longer cut short should leave the root complete: %s", grown)
+	}
+	if recovered := Decode(module, Targets[0], findType(module, "Recovered"), []byte{7, 0}, 0); recovered.Status != StatusComplete ||
+		recovered.Error != "" {
+		t.Errorf("a placement that no longer fails should leave the root complete: %s %q", recovered, recovered.Error)
+	}
+	named := Decode(module, Targets[0], findType(module, "Named"), []byte{'a', 'b', 0, 7}, 0)
+	if named.Status != StatusComplete || named.Fields[1].Value != "ab" || named.Fields[2].Value != integerJSON(7, false) {
+		t.Errorf("a placement no longer cut short should leave what follows it decoded and the root complete: %s", named)
+	}
+	root := Decode(module, Targets[0], findType(module, "Root"), []byte{1}, 0)
+	if holder := root.Fields[0]; holder.Fields[len(holder.Fields)-1].Status != StatusComplete || holder.Status != StatusFailed ||
+		root.Status != StatusFailed || root.Error != "cannot format holder" {
+		t.Errorf("a holder's own failure should outlast its placement recovering: %s %q", root, root.Error)
+	}
+}
+
+func TestDecodeRewrittenSectionKeepsDroppedElementFailure(t *testing.T) {
+	const source = `
+import std.mem;
+fn refuse(ref auto entry) {
+	if (entry.tag == 9) {
+		std::error("bad entry");
+	}
+	return "fine";
+};
+fn grow(u8 value) {
+	std::mem::set_section_size(1, 2);
+	return "grown";
+};
+struct Pair {
+	u8 first;
+	u8 second;
+};
+struct Entry {
+	u8 tag;
+	if (tag == 1) {
+		Pair pair @ 0 in 1;
+	}
+} [[format("refuse")]];
+struct Table {
+	std::mem::Section sec = std::mem::create_section("copy");
+	std::mem::set_section_size(sec, 1);
+	Entry entries[1100];
+	u8 trigger [[format("grow")]];
+};
+`
+	module, diagnostics := Compile(source)
+	if len(diagnostics) > 0 {
+		t.Fatal(diagnostics)
+	}
+	data := make([]byte, 1101)
+	data[0], data[1050] = 1, 9
+	table := Decode(module, Targets[0], findType(module, "Table"), data, 0)
+	entries := table.Fields[0]
+	if entries.Elements[0].Status != StatusComplete || entries.Status != StatusFailed || table.Status != StatusFailed ||
+		table.Error != "bad entry" {
+		t.Errorf("a failure past the kept elements should outlast a placement recovering beside it: %s %q", table.Status, table.Error)
+	}
+}
+
 func TestDecodeArrayIndexInsideElement(t *testing.T) {
 	const source = `
 struct Entry {
