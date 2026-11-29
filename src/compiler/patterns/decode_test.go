@@ -342,6 +342,33 @@ struct Holder {
 	}
 }
 
+func TestDecodeRewrittenSectionFormatsPlacement(t *testing.T) {
+	const source = `
+import std.mem;
+fn describe(ref auto inner) {
+	return std::format("tag {}", inner.tag);
+};
+struct Inner {
+	u8 tag;
+} [[format("describe")]];
+struct Outer {
+	u8 raw[1];
+	std::mem::Section sec = std::mem::create_section("copy");
+	std::mem::set_section_size(sec, 1);
+	Inner inner @ 0 in sec;
+	std::mem::copy_value_to_section(raw, sec, 0);
+};
+`
+	module, diagnostics := Compile(source)
+	if len(diagnostics) > 0 {
+		t.Fatal(diagnostics)
+	}
+	outer := Decode(module, Targets[0], findType(module, "Outer"), []byte{7}, 0)
+	if inner := outer.Fields[len(outer.Fields)-1]; inner.Formatted != "tag 7" {
+		t.Errorf("a rewritten placement should be formatted as it now reads: %q\n%s", inner.Formatted, outer)
+	}
+}
+
 func TestDecodeInputs(t *testing.T) {
 	module, diagnostics := Compile(inputsSource)
 	if len(diagnostics) > 0 {

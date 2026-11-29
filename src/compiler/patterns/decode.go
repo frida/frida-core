@@ -44,7 +44,7 @@ type DecodedValue struct {
 	Visualizer  *Visualizer     `json:"visualizer,omitempty"`
 
 	raw           runtimeValue
-	pendingFormat func()
+	pendingFormat func(node *DecodedValue)
 	frame         *frame
 	typ           Type
 	pointee       *DecodedValue
@@ -332,6 +332,7 @@ func (d *decoder) refresh(s *section) {
 			fresh := d.decodeOrdered(p.t, p.order, p.offset, p.frame)
 			fresh.Name = p.node.Name
 			*p.node = *fresh
+			fresh.pendingFormat = nil
 		}
 	})
 }
@@ -1101,7 +1102,7 @@ func (f *frame) applyAttribute(node *DecodedValue, use *AttributeUse) error {
 }
 
 func (f *frame) formatLater(use *AttributeUse, node *DecodedValue) {
-	node.pendingFormat = func() {
+	node.pendingFormat = func(node *DecodedValue) {
 		result, err := f.invokeAttribute(use, node)
 		if err != nil {
 			node.fail(err)
@@ -1122,7 +1123,7 @@ func (d *decoder) format() {
 func (v *DecodedValue) formatNow() {
 	if format := v.pendingFormat; format != nil {
 		v.pendingFormat = nil
-		format()
+		format(v)
 	}
 }
 
