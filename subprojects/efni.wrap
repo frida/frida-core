@@ -1,6 +1,6 @@
 [wrap-git]
 url = https://github.com/frida/efni.git
-revision = 815ce971c3f074dc3c03d3b40ccb6d099df3b06f
+revision = 36be9478408237c9c0cba765f6fe87880a7efb08
 depth = 1
 
 [provide]
