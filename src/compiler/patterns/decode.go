@@ -29,7 +29,7 @@ type DecodedValue struct {
 	Count       *int            `json:"count,omitempty"`
 	Fields      []*DecodedValue `json:"fields,omitempty"`
 	Elements    []*DecodedValue `json:"elements,omitempty"`
-	Truncated   bool            `json:"truncated,omitempty"`
+	Status      Status          `json:"status,omitempty"`
 	Error       string          `json:"error,omitempty"`
 	DisplayName string          `json:"display_name,omitempty"`
 	Formatted   string          `json:"formatted,omitempty"`
@@ -51,6 +51,33 @@ type DecodedValue struct {
 	ending        flow
 	storage       storage
 	parent        *DecodedValue
+}
+
+type Status int
+
+const (
+	StatusComplete Status = iota
+	StatusTruncated
+	StatusFailed
+)
+
+var statusNicks = []string{"complete", "truncated", "failed"}
+
+func (s Status) String() string {
+	return statusNicks[s]
+}
+
+func (s Status) MarshalText() ([]byte, error) {
+	return []byte(s.String()), nil
+}
+
+func (s *Status) UnmarshalText(text []byte) error {
+	index := slices.Index(statusNicks, string(text))
+	if index == -1 {
+		return fmt.Errorf("unknown status %q", text)
+	}
+	*s = Status(index)
+	return nil
 }
 
 type storage int
@@ -593,7 +620,7 @@ func (d *decoder) decodeBare(name string, t Type, offset int, scope *frame) *Dec
 		} else {
 			d.decodePrimitive(value, t.Underlying, offset)
 		}
-		if !value.Truncated {
+		if value.Status != StatusTruncated {
 			if number, err := toBig(value.raw); err == nil {
 				value.Label = enumLabelWide(t, number)
 			}
@@ -654,7 +681,7 @@ func (d *decoder) decodePadding(value *DecodedValue, t *Padding, offset int, sco
 
 func (d *decoder) decodeEncodedEnum(value *DecodedValue, t *Enum, offset int, scope *frame) {
 	encoded := d.decode(value.Name, t.Encoding, offset, scope)
-	value.Size, value.Truncated, value.Error = encoded.Size, encoded.Truncated, encoded.Error
+	value.Size, value.Status, value.Error = encoded.Size, encoded.Status, encoded.Error
 	value.raw = patternNumber(encoded)
 	value.Value = jsonValue(value.raw)
 	value.ValueKind = primitiveValueKind(t.Underlying.Kind)
@@ -665,7 +692,7 @@ func (d *decoder) decodePrimitive(value *DecodedValue, t *Primitive, offset int)
 	value.Size = &size
 	bytes, available := d.bytes(offset, size)
 	if !available {
-		value.Truncated = true
+		value.Status = StatusTruncated
 		return
 	}
 	value.Value = d.primitiveValue(t, bytes)
@@ -779,7 +806,7 @@ func (d *decoder) decodePointer(value *DecodedValue, t *Pointer, offset int) {
 	value.Size = &size
 	bytes, available := d.bytes(offset, size)
 	if !available {
-		value.Truncated = true
+		value.Status = StatusTruncated
 		return
 	}
 	order := d.byteOrder(NativeOrder)
@@ -807,7 +834,7 @@ func (d *decoder) decodePointer(value *DecodedValue, t *Pointer, offset int) {
 }
 
 func (d *decoder) dereference(node *DecodedValue, t *Pointer, base *Function, scope *frame, at int) {
-	if node.Truncated || node.Section != 0 || scope == nil {
+	if node.Status == StatusTruncated || node.Section != 0 || scope == nil {
 		return
 	}
 	raw := int64(node.raw.(uint64))
@@ -860,7 +887,7 @@ func (d *decoder) decodeBitfield(value *DecodedValue, t *Bitfield, offset int, p
 	value.Size = &size
 	bytes, available := d.bytes(offset, size)
 	if !available {
-		value.Truncated = true
+		value.Status = StatusTruncated
 		return
 	}
 	bigEndian := d.byteOrder(t.Order) == binary.BigEndian
@@ -1264,27 +1291,29 @@ func (f *frame) bindArguments(params []*Local, args []Value, site *frame) error 
 
 func (v *DecodedValue) fail(err error) {
 	if err == errTruncated {
-		v.Truncated = true
+		v.raise(StatusTruncated, "")
 		return
 	}
-	v.Error = err.Error()
-	for ancestor := v.parent; ancestor != nil && ancestor.Error == ""; ancestor = ancestor.parent {
-		ancestor.Error = v.Error
-	}
+	v.Status, v.Error = StatusFailed, err.Error()
+	v.parent.raise(StatusFailed, v.Error)
 }
 
 func (v *DecodedValue) contain(child *DecodedValue) {
 	child.parent = v
-	if v.Error == "" {
-		v.Error = child.Error
+	v.raise(child.Status, child.Error)
+}
+
+func (v *DecodedValue) raise(status Status, message string) {
+	for node := v; node != nil && node.Status < status; node = node.parent {
+		node.Status, node.Error = status, message
 	}
 }
 
 func (v *DecodedValue) settle() {
-	v.Error = ""
+	v.Status, v.Error = StatusComplete, ""
 	for _, child := range v.Fields {
-		if v.Error == "" {
-			v.Error = child.Error
+		if child.Status > v.Status {
+			v.Status, v.Error = child.Status, child.Error
 		}
 	}
 }
@@ -1503,9 +1532,6 @@ func (f *frame) place(field *Field) error {
 	}
 	f.value.Fields = append(f.value.Fields, node)
 	f.nodes[field] = node
-	if node.Truncated {
-		f.value.Truncated = true
-	}
 	f.value.contain(node)
 	advances := (field.Address == nil || f.originOwner) && !field.NoUniqueAddress && field.Section == nil
 	if node.Size == nil {
@@ -1614,7 +1640,7 @@ func (d *decoder) decodeArray(value *DecodedValue, t *Array, offset int, scope *
 		return
 	}
 	if length < 0 {
-		value.Error = "array length must not be negative"
+		value.fail(fmt.Errorf("array length must not be negative"))
 		return
 	}
 	count := int(length)
@@ -1633,9 +1659,6 @@ func (d *decoder) decodeArray(value *DecodedValue, t *Array, offset int, scope *
 		elementValue := d.decode("", t.Element, end, scope)
 		if elementValue.ending != flowContinue && len(value.Elements) < maxDecodedElements {
 			value.Elements = append(value.Elements, elementValue)
-		}
-		if elementValue.Truncated {
-			value.Truncated = true
 		}
 		value.contain(elementValue)
 		if elementValue.Size == nil {
@@ -1680,15 +1703,12 @@ func (d *decoder) decodeWhileArray(value *DecodedValue, t *Array, offset int, sc
 			}
 			count++
 		}
-		if elementValue.Truncated {
-			value.Truncated = true
-		}
 		value.contain(elementValue)
 		if elementValue.Size == nil {
 			return
 		}
 		end += *elementValue.Size
-		if elementValue.ending == flowBreak || elementValue.Truncated && seen == 0 {
+		if elementValue.ending == flowBreak || elementValue.Status == StatusTruncated && seen == 0 {
 			break
 		}
 	}
@@ -1713,7 +1733,7 @@ func (d *decoder) decodeString(value *DecodedValue, t *Array, offset int, count 
 	for count < 0 || i < count {
 		bytes, available := d.bytes(offset+i*unit, unit)
 		if !available {
-			value.Truncated = true
+			value.Status = StatusTruncated
 			return
 		}
 		i++
@@ -1861,8 +1881,8 @@ func (v *DecodedValue) write(sb *strings.Builder, indent string) {
 	if v.Label != "" {
 		fmt.Fprintf(sb, " (%s)", v.Label)
 	}
-	if v.Truncated {
-		sb.WriteString(" [truncated]")
+	if v.Status != StatusComplete {
+		fmt.Fprintf(sb, " [%s]", v.Status)
 	}
 	sb.WriteString("\n")
 	for _, child := range v.Fields {

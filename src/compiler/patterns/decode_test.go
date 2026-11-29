@@ -97,7 +97,7 @@ func TestDecodePlayer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(short, `"truncated":true`) {
+	if !strings.Contains(short, `"status":"truncated"`) {
 		t.Errorf("expected truncation: %s", short)
 	}
 
@@ -192,8 +192,8 @@ func TestDecodeIcon(t *testing.T) {
 			t.Errorf("missing %q in:\n%s", expected, rendered)
 		}
 	}
-	if *value.Size != 12 || value.Truncated {
-		t.Errorf("unexpected root: size %v truncated %v\n%s", *value.Size, value.Truncated, rendered)
+	if *value.Size != 12 || value.Status != StatusComplete {
+		t.Errorf("unexpected root: size %v status %v\n%s", *value.Size, value.Status, rendered)
 	}
 }
 
@@ -309,16 +309,16 @@ struct Endless {
 	} {
 		value := Decode(module, Targets[0], findType(module, c.typeName), c.data, 0)
 		array := value.Fields[len(value.Fields)-1]
-		if !array.Truncated || array.Error != "" || array.Size == nil || *array.Size != c.size || len(array.Elements) != c.elements {
+		if array.Status != StatusTruncated || array.Size == nil || *array.Size != c.size || len(array.Elements) != c.elements {
 			t.Errorf("%s should end where its condition can still end it, or where its data does: %s %q", c.typeName, array, array.Error)
 		}
 	}
 	terminated := Decode(module, Targets[0], findType(module, "Terminated"), []byte{1, 2, 0, 9}, 0)
-	if terminated.Truncated || terminated.Error != "" || len(terminated.Fields[0].Elements) != 2 {
+	if terminated.Status != StatusComplete || len(terminated.Fields[0].Elements) != 2 {
 		t.Errorf("a while array ending on its condition should be complete: %s %q", terminated, terminated.Error)
 	}
 	endless := Decode(module, Targets[0], findType(module, "Endless"), []byte{1}, 0)
-	if endless.Fields[0].Error != "evaluation limit exceeded" {
+	if endless.Status != StatusFailed || endless.Fields[0].Error != "evaluation limit exceeded" {
 		t.Errorf("an endless loop on no data should still hit the evaluation limit: %q", endless.Fields[0].Error)
 	}
 }
@@ -337,7 +337,7 @@ struct Holder {
 		t.Fatal(diagnostics)
 	}
 	holder := Decode(module, Targets[0], findType(module, "Holder"), []byte{7}, 0)
-	if len(holder.Fields) != 2 || holder.Fields[1].Value != integerJSON(7, false) || *holder.Size != 1 || !holder.Truncated {
+	if len(holder.Fields) != 2 || holder.Fields[1].Value != integerJSON(7, false) || *holder.Size != 1 || holder.Status != StatusTruncated {
 		t.Errorf("a placement away from the cursor should not stop what holds it: %s", holder)
 	}
 }
@@ -546,11 +546,12 @@ struct Unavailable {
 		{"Conditional", []byte{1}},
 		{"Tagged", []byte{1}},
 	} {
-		if value := Decode(module, Targets[0], findType(module, c.typeName), c.data, 0); !value.Truncated || value.Error != "" {
+		value := Decode(module, Targets[0], findType(module, c.typeName), c.data, 0)
+		if value.Status != StatusTruncated || value.Error != "" {
 			t.Errorf("%s should be truncated without an error: %s %q", c.typeName, value, value.Error)
 		}
 	}
-	if value := Decode(module, Targets[0], findType(module, "Unavailable"), []byte{1}, 0); value.Truncated ||
+	if value := Decode(module, Targets[0], findType(module, "Unavailable"), []byte{1}, 0); value.Status != StatusFailed ||
 		value.Error != "value is not available" {
 		t.Errorf("a value that is not there for other reasons should still fail: %s %q", value, value.Error)
 	}
@@ -707,7 +708,7 @@ struct Packet {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, expected := range []string{`"truncated":true`, `"inline":true`, `"display_name":"payload"`} {
+	for _, expected := range []string{`"status":"truncated"`, `"inline":true`, `"display_name":"payload"`} {
 		if !strings.Contains(decoded, expected) {
 			t.Errorf("a field cut short should still carry %s: %s", expected, decoded)
 		}
@@ -740,6 +741,13 @@ struct Outer {
 	if outer.Fields[0].Error != "" || outer.Fields[2].Error != "" {
 		t.Errorf("only what holds the error should carry it: %+v", outer)
 	}
+	if outer.Status != StatusFailed || outer.Fields[0].Status != StatusComplete {
+		t.Errorf("only what holds the error should have failed: %s", outer)
+	}
+	if short := Decode(module, Targets[0], findType(module, "Outer"), []byte{1, 2}, 0); short.Status != StatusFailed ||
+		short.Fields[2].Status != StatusTruncated {
+		t.Errorf("a failure within should outrank running out of data: %s", short)
+	}
 }
 
 func TestDecodeCarriesElementErrorToRoot(t *testing.T) {
@@ -770,7 +778,8 @@ struct Stream {
 	stream := Decode(module, Targets[0], findType(module, "Stream"), data[2:], 0)
 	for _, value := range []*DecodedValue{table, stream} {
 		entries := value.Fields[len(value.Fields)-1]
-		if value.Truncated || value.Error != "assertion failed: zero tag" || entries.Error != value.Error || len(entries.Elements) != 1024 {
+		if value.Status != StatusFailed || value.Error != "assertion failed: zero tag" || entries.Error != value.Error ||
+			len(entries.Elements) != 1024 {
 			t.Errorf("%s should fail with element 2000's error rather than look truncated: %q", value.Type, value.Error)
 		}
 	}
@@ -805,11 +814,12 @@ struct Formatted {
 	if len(diagnostics) > 0 {
 		t.Fatal(diagnostics)
 	}
-	if guarded := Decode(module, Targets[0], findType(module, "Guarded"), []byte{1}, 0); guarded.Error != "cannot format" {
+	if guarded := Decode(module, Targets[0], findType(module, "Guarded"), []byte{1}, 0); guarded.Status != StatusFailed ||
+		guarded.Error != "cannot format" {
 		t.Errorf("a caught error should be forgotten, and a later one kept: %s %q", guarded, guarded.Error)
 	}
-	if formatted := Decode(module, Targets[0], findType(module, "Formatted"), []byte{1}, 0); formatted.Error != "" {
-		t.Errorf("a discarded field's format error should go nowhere: %s %q", formatted, formatted.Error)
+	if formatted := Decode(module, Targets[0], findType(module, "Formatted"), []byte{1}, 0); formatted.Status != StatusComplete {
+		t.Errorf("what a caught field ran into should go nowhere: %s %q", formatted, formatted.Error)
 	}
 }
 

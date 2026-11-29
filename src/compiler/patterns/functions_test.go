@@ -83,7 +83,7 @@ func TestFunctionsDecode(t *testing.T) {
 			t.Errorf("missing %q in:\n%s", expected, rendered)
 		}
 	}
-	if root.Error != "" || root.Truncated || *root.Size != 9 {
+	if root.Status != StatusComplete || *root.Size != 9 {
 		t.Errorf("unexpected root: %+v\n%s", root, rendered)
 	}
 

@@ -480,7 +480,7 @@ func TestTemplates(t *testing.T) {
 			t.Errorf("missing %q in:\n%s", expected, rendered)
 		}
 	}
-	if root.Error != "" || root.Truncated || *root.Size != 17 {
+	if root.Status != StatusComplete || *root.Size != 17 {
 		t.Errorf("unexpected root: %+v\n%s", root, rendered)
 	}
 
@@ -558,7 +558,7 @@ func TestDynamicBitfieldsAndUnions(t *testing.T) {
 			t.Errorf("missing %q in:\n%s", expected, rendered)
 		}
 	}
-	if root.Error != "" || root.Truncated || *root.Size != 8 {
+	if root.Status != StatusComplete || *root.Size != 8 {
 		t.Errorf("unexpected root: %+v\n%s", root, rendered)
 	}
 }

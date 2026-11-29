@@ -1818,16 +1818,18 @@ namespace Frida {
 		}
 
 		/**
-		 * Whether the data ended before the value could be fully decoded.
+		 * Whether the value, and everything decoded within it, was decoded
+		 * in full.
 		 */
-		public bool truncated {
+		public PatternValueStatus status {
 			get;
 			construct;
 		}
 
 		/**
 		 * Why the value, or something decoded within it, could not be
-		 * decoded: the message from where it failed.
+		 * decoded: the message from where it failed, when the status is
+		 * {@link PatternValueStatus.FAILED}.
 		 */
 		public string? error {
 			get;
@@ -1855,7 +1857,7 @@ namespace Frida {
 		internal PatternValue (uint id, string name, string type_name, uint64 address, uint64 offset, int64 size, Variant? value,
 				string? label, string? display_name, string? formatted, string? comment, string? color, bool hidden, bool inlined,
 				bool sealed, int bit_offset, uint bits, int64 count, PatternValueList fields, PatternValueList elements,
-				bool truncated, string? error, uint64 section, PatternVisualizer? visualizer) {
+				PatternValueStatus status, string? error, uint64 section, PatternVisualizer? visualizer) {
 			Object (
 				id: id,
 				name: name,
@@ -1877,7 +1879,7 @@ namespace Frida {
 				count: count,
 				fields: fields,
 				elements: elements,
-				truncated: truncated,
+				status: status,
 				error: error,
 				section: section,
 				visualizer: visualizer
@@ -1925,8 +1927,7 @@ namespace Frida {
 				dict.insert_value ("fields", values_to_variant (fields));
 			if (elements.size () > 0)
 				dict.insert_value ("elements", values_to_variant (elements));
-			if (truncated)
-				dict.insert_value ("truncated", truncated);
+			dict.insert_value ("status", status.to_nick ());
 			if (error != null)
 				dict.insert_value ("error", error);
 			if (section != 0)
@@ -1942,6 +1943,24 @@ namespace Frida {
 			for (int i = 0; i != n; i++)
 				builder.add_value (values.get (i).to_variant ());
 			return builder.end ();
+		}
+	}
+
+	/**
+	 * How far a value got decoding: anything failing within it makes it
+	 * failed, and otherwise anything running out of data makes it truncated.
+	 */
+	public enum PatternValueStatus {
+		COMPLETE,
+		TRUNCATED,
+		FAILED;
+
+		public static PatternValueStatus from_nick (string nick) throws Error {
+			return Marshal.enum_from_nick<PatternValueStatus> (nick);
+		}
+
+		public string to_nick () {
+			return Marshal.enum_to_nick<PatternValueStatus> (this);
 		}
 	}
 
@@ -2373,7 +2392,10 @@ namespace Frida {
 			int64 count = read_optional_int (reader, "count", -1);
 			var fields = parse_values (reader, "fields");
 			var elements = parse_values (reader, "elements");
-			bool truncated = read_optional_bool (reader, "truncated");
+			var status = PatternValueStatus.COMPLETE;
+			if (reader.read_member ("status"))
+				status = PatternValueStatus.from_nick (read_current_string (reader));
+			reader.end_member ();
 			string? error_message = read_optional_string (reader, "error");
 			uint64 section = (uint64) read_optional_int (reader, "section", 0);
 			PatternVisualizer? visualizer = null;
@@ -2382,7 +2404,7 @@ namespace Frida {
 			reader.end_member ();
 
 			return new PatternValue (id, name, type_name, address, offset, size, value, label, display_name, formatted, comment, color,
-				hidden, inlined, sealed, bit_offset, bits, count, fields, elements, truncated, error_message, section, visualizer);
+				hidden, inlined, sealed, bit_offset, bits, count, fields, elements, status, error_message, section, visualizer);
 		}
 
 		private PatternVisualizer parse_visualizer (Json.Reader reader) throws Error {

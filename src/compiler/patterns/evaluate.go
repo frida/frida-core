@@ -384,7 +384,7 @@ func (v *DecodedValue) read() (runtimeValue, error) {
 }
 
 func (v *DecodedValue) missing(err error) error {
-	if v.Truncated {
+	if v.Status == StatusTruncated {
 		return errTruncated
 	}
 	return err

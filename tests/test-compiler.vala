@@ -708,13 +708,16 @@ struct Image { u8 magic[2]; u8 width; };
 				var labelled = yield formatted.decode ("Labelled", new Bytes (data), 0);
 				assert (labelled.fields.get (0).formatted == "94 hp");
 				assert (labelled.fields.get (0).color == "00FF00");
-				assert (labelled.error == null);
+				assert (labelled.status == PatternValueStatus.COMPLETE && labelled.error == null);
 
 				var failing = yield compiler.compile ("failing.hexpat", options);
 				var tagged = yield failing.decode ("Tagged", new Bytes ({ 1, 2 }), 0);
-				assert (tagged.size == 2 && tagged.error == "cannot format");
-				assert (tagged.fields.get (0).error == "cannot format" && tagged.fields.get (1).error == null);
-				assert (tagged.to_variant ().lookup_value ("error", null).get_string () == "cannot format");
+				assert (tagged.size == 2 && tagged.status == PatternValueStatus.FAILED && tagged.error == "cannot format");
+				assert (tagged.fields.get (0).error == "cannot format");
+				assert (tagged.fields.get (1).status == PatternValueStatus.COMPLETE && tagged.fields.get (1).error == null);
+				var tagged_variant = tagged.to_variant ();
+				assert (tagged_variant.lookup_value ("status", null).get_string () == "failed");
+				assert (tagged_variant.lookup_value ("error", null).get_string () == "cannot format");
 
 				var visualizing = yield compiler.compile ("visualizing.hexpat", options);
 				var visualized = yield visualizing.decode ("Image", new Bytes ({ 0x89, 0x50, 7, 1, 2 }), 0x1000);
@@ -733,7 +736,7 @@ struct Image { u8 magic[2]; u8 width; };
 				assert (output == "width 7");
 
 				var truncated = yield module.decode ("Player", new Bytes (data[:20]), 0x1000);
-				assert (truncated.truncated);
+				assert (truncated.status == PatternValueStatus.TRUNCATED && truncated.error == null);
 				assert (truncated.fields.get (3).value == null);
 
 				try {
