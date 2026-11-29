@@ -61,7 +61,7 @@ namespace Frida.Agent {
 		private bool unloading = false;
 		private uint filter_id = 0;
 		private uint registration_id = 0;
-		private uint pending_calls = 0;
+		private Gee.Set<uint> pending_calls = new Gee.HashSet<uint> ();
 		private Promise<bool> pending_close;
 		private Gee.Map<AgentSessionId?, LiveAgentSession> sessions =
 			new Gee.HashMap<AgentSessionId?, LiveAgentSession> (AgentSessionId.hash, AgentSessionId.equal);
@@ -1172,7 +1172,7 @@ namespace Frida.Agent {
 				emulated_provider.unload.begin (null);
 
 			lock (pending_calls) {
-				if (pending_calls > 0) {
+				if (!pending_calls.is_empty) {
 					pending_close = new Promise<bool> ();
 					operation = pending_close;
 				}
@@ -1442,7 +1442,7 @@ namespace Frida.Agent {
 
 			Promise<bool> operation = null;
 			lock (pending_calls) {
-				pending_calls = 0;
+				pending_calls.clear ();
 				operation = pending_close;
 				pending_close = null;
 			}
@@ -1455,17 +1455,17 @@ namespace Frida.Agent {
 				case DBusMessageType.METHOD_CALL:
 					if (incoming && (message.get_flags () & DBusMessageFlags.NO_REPLY_EXPECTED) == 0) {
 						lock (pending_calls) {
-							pending_calls++;
+							pending_calls.add (message.get_serial ());
 						}
 					}
 					break;
 				case DBusMessageType.METHOD_RETURN:
 				case DBusMessageType.ERROR:
-					if (!incoming && !connection.is_closed ()) {
+					if (!incoming) {
 						lock (pending_calls) {
-							pending_calls--;
+							pending_calls.remove (message.get_reply_serial ());
 							var operation = pending_close;
-							if (pending_calls == 0 && operation != null) {
+							if (pending_calls.is_empty && operation != null) {
 								pending_close = null;
 								schedule_idle (() => {
 									operation.resolve (true);
