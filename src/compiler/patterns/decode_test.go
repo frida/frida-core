@@ -369,6 +369,34 @@ struct Outer {
 	}
 }
 
+func TestDecodeRewrittenSectionKeepsFieldAttributes(t *testing.T) {
+	const source = `
+import std.mem;
+fn describe(ref auto inner) {
+	return std::format("tag {}", inner.tag);
+};
+struct Inner {
+	u8 tag;
+};
+struct Outer {
+	u8 raw[1];
+	std::mem::Section sec = std::mem::create_section("copy");
+	std::mem::set_section_size(sec, 1);
+	Inner inner @ 0 in sec [[format("describe"), name("shown"), color("00FF00")]];
+	std::mem::copy_value_to_section(raw, sec, 0);
+};
+`
+	module, diagnostics := Compile(source)
+	if len(diagnostics) > 0 {
+		t.Fatal(diagnostics)
+	}
+	outer := Decode(module, Targets[0], findType(module, "Outer"), []byte{7}, 0)
+	inner := outer.Fields[len(outer.Fields)-1]
+	if inner.Name != "inner" || inner.Formatted != "tag 7" || inner.DisplayName != "shown" || inner.Color != "00FF00" {
+		t.Errorf("a rewritten placement should keep its field's attributes: %+v", inner)
+	}
+}
+
 func TestDecodeInputs(t *testing.T) {
 	module, diagnostics := Compile(inputsSource)
 	if len(diagnostics) > 0 {

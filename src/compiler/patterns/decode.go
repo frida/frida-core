@@ -271,6 +271,7 @@ type placement struct {
 	order  ByteOrder
 	offset int
 	frame  *frame
+	field  *Field
 }
 
 func (f *frame) allocationSize(t Type) (int, error) {
@@ -330,9 +331,16 @@ func (d *decoder) refresh(s *section) {
 	d.within(s, func() {
 		for _, p := range s.placements {
 			fresh := d.decodeOrdered(p.t, p.order, p.offset, p.frame)
-			fresh.Name = p.node.Name
+			if p.field != nil {
+				if err := p.frame.present(fresh, p.field, p.offset); err != nil {
+					fresh.fail(err)
+				}
+			} else {
+				fresh.Name = p.node.Name
+			}
 			*p.node = *fresh
 			fresh.pendingFormat = nil
+			d.formatting = append(d.formatting, p.node)
 		}
 	})
 }
@@ -1114,8 +1122,8 @@ func (f *frame) formatLater(use *AttributeUse, node *DecodedValue) {
 }
 
 func (d *decoder) format() {
-	for _, node := range d.formatting {
-		node.formatNow()
+	for i := 0; i != len(d.formatting); i++ {
+		d.formatting[i].formatNow()
 	}
 	d.formatting = nil
 }
@@ -1457,7 +1465,8 @@ func (f *frame) place(field *Field) error {
 		d.within(target, func() {
 			node = d.decodeOrdered(field.Type, field.Order, offset, f)
 		})
-		target.placements = append(target.placements, &placement{node: node, t: field.Type, order: field.Order, offset: offset, frame: f})
+		target.placements = append(target.placements, &placement{node: node, t: field.Type, order: field.Order, offset: offset, frame: f,
+			field: field})
 	} else {
 		if isStructOrUnion(field.Type) {
 			d.adopt = func(value *DecodedValue) { f.nodes[field] = value }
@@ -1465,21 +1474,7 @@ func (f *frame) place(field *Field) error {
 		node = d.decodeOrdered(field.Type, field.Order, offset, f)
 		d.adopt = nil
 	}
-	node.Name = field.Name
-	if pointer, isPointer := Unalias(field.Type).(*Pointer); isPointer && field.PointerBase != nil {
-		d.dereference(node, pointer, field.PointerBase, f, offset)
-	}
-	if field.Hidden {
-		node.Hidden = true
-	}
-	if field.Doc != "" {
-		node.Comment = field.Doc
-	}
-	attributes := field.Attributes
-	if node.Size == nil {
-		attributes = presentationOf(attributes)
-	}
-	if err := f.applyAttributes(node, attributes); err != nil {
+	if err := f.present(node, field, offset); err != nil {
 		return err
 	}
 	f.value.Fields = append(f.value.Fields, node)
@@ -1507,6 +1502,24 @@ func (f *frame) place(field *Field) error {
 		}
 	}
 	return nil
+}
+
+func (f *frame) present(node *DecodedValue, field *Field, offset int) error {
+	node.Name = field.Name
+	if pointer, isPointer := Unalias(field.Type).(*Pointer); isPointer && field.PointerBase != nil {
+		f.decoder.dereference(node, pointer, field.PointerBase, f, offset)
+	}
+	if field.Hidden {
+		node.Hidden = true
+	}
+	if field.Doc != "" {
+		node.Comment = field.Doc
+	}
+	attributes := field.Attributes
+	if node.Size == nil {
+		attributes = presentationOf(attributes)
+	}
+	return f.applyAttributes(node, attributes)
 }
 
 func presentationOf(uses []*AttributeUse) []*AttributeUse {
