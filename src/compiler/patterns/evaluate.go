@@ -644,6 +644,7 @@ func (f *frame) eval(v Value) (runtimeValue, error) {
 		}
 		return member.runtimeValue(), nil
 	case *Cursor:
+		f.decoder.note(readsCursor)
 		owner := f.cursorOwner()
 		return int64(owner.cursor - owner.base), nil
 	case *AddressOf:

@@ -228,6 +228,33 @@ type decoder struct {
 	log          []string
 	adopt        func(value *DecodedValue)
 	formatting   []*DecodedValue
+	watch        *reads
+}
+
+type reads uint8
+
+const (
+	readsCursor reads = 1 << iota
+	readsIndex
+	readsData
+)
+
+func (d *decoder) watching(run func()) reads {
+	outer := d.watch
+	var seen reads
+	d.watch = &seen
+	run()
+	d.watch = outer
+	if outer != nil {
+		*outer |= seen
+	}
+	return seen
+}
+
+func (d *decoder) note(read reads) {
+	if d.watch != nil {
+		*d.watch |= read
+	}
 }
 
 type section struct {
@@ -440,6 +467,7 @@ func (f *frame) iterate() func() {
 }
 
 func (f *frame) arrayIndexInScope() int {
+	f.decoder.note(readsIndex)
 	for scope := f.cursorOwner(); scope != nil; scope = scope.parent {
 		if scope.inArray {
 			return scope.arrayIndex
@@ -1163,6 +1191,7 @@ func (d *decoder) describeVisualizerArgument(value runtimeValue) VisualizerArgum
 }
 
 func (d *decoder) bytesOf(node *DecodedValue) []byte {
+	d.note(readsData)
 	data := d.sections[node.Section].data
 	if node.Size == nil || node.Offset+*node.Size > len(data) {
 		return nil
@@ -1591,7 +1620,7 @@ func (d *decoder) decodeWhileArray(value *DecodedValue, t *Array, offset int, sc
 		owner := scope.cursorOwner()
 		saved := owner.cursor
 		owner.cursor = end
-		proceed, err := scope.truthy(t.While)
+		proceed, seen, err := scope.watchedTruthy(t.While)
 		owner.cursor = saved
 		if err != nil {
 			value.fail(err)
@@ -1614,13 +1643,20 @@ func (d *decoder) decodeWhileArray(value *DecodedValue, t *Array, offset int, sc
 			return
 		}
 		end += *elementValue.Size
-		if elementValue.ending == flowBreak {
+		if elementValue.ending == flowBreak || elementValue.Truncated && seen == 0 {
 			break
 		}
 	}
 	size := end - offset
 	value.Size = &size
 	value.Count = &count
+}
+
+func (f *frame) watchedTruthy(v Value) (bool, reads, error) {
+	var truthy bool
+	var err error
+	seen := f.decoder.watching(func() { truthy, err = f.truthy(v) })
+	return truthy, seen, err
 }
 
 func (d *decoder) decodeString(value *DecodedValue, t *Array, offset int, count int) {
@@ -1696,6 +1732,7 @@ func (d *decoder) bytesOrZeros(offset int, size int) []byte {
 }
 
 func (d *decoder) bytes(offset int, size int) ([]byte, bool) {
+	d.note(readsData)
 	if offset < 0 || offset+size > len(d.active.data) {
 		return nil, false
 	}

@@ -138,6 +138,7 @@ func defineMemoryBuiltins() {
 		return nil, f.copyToSection(to, args[2], source.data[node.Offset:node.Offset+*node.Size])
 	})
 	defineBuiltin("std::mem::eof", 0, "$std_mem_eof", func(f *frame, args []runtimeValue) (runtimeValue, error) {
+		f.decoder.note(readsCursor)
 		return f.cursorOwner().cursor >= len(f.decoder.active.data), nil
 	})
 	defineBuiltin("std::mem::size", 0, "$std_mem_size", func(f *frame, args []runtimeValue) (runtimeValue, error) {
@@ -154,6 +155,7 @@ func defineMemoryBuiltins() {
 		if err != nil {
 			return nil, err
 		}
+		f.decoder.note(readsCursor)
 		owner := f.cursorOwner()
 		return int64(owner.cursor-owner.base) >= address, nil
 	})
@@ -295,6 +297,7 @@ func (f *frame) findBytes(occurrenceValue runtimeValue, fromValue runtimeValue, 
 	if err != nil {
 		return nil, err
 	}
+	f.decoder.note(readsData)
 	base := f.cursorOwner().base
 	data := f.decoder.active.data
 	start := max(0, min(base+int(from), len(data)))

@@ -254,6 +254,75 @@ struct Sample {
 Sample sample @ 0;
 `
 
+func TestDecodeWhileArrayEndsWhereDataDoes(t *testing.T) {
+	const source = `
+fn before(u8 end) {
+	return $ < end;
+};
+struct Pair {
+	u8 first;
+	u8 second;
+};
+struct Empty {
+};
+struct Bytes {
+	u8 bytes[while(true)];
+};
+struct Pairs {
+	Pair pairs[while(true)];
+};
+struct Constant {
+	u8 n;
+	u8 bytes[while(n == 1)];
+};
+struct Bounded {
+	u8 end;
+	u8 bytes[while($ < end)];
+};
+struct Called {
+	u8 end;
+	u8 bytes[while(before(end))];
+};
+struct Terminated {
+	u8 bytes[while(std::mem::read_unsigned($, 1) != 0)];
+	u8 terminator;
+};
+struct Endless {
+	Empty empties[while(true)];
+};
+`
+	module, diagnostics := Compile(source)
+	if len(diagnostics) > 0 {
+		t.Fatal(diagnostics)
+	}
+	for _, c := range []struct {
+		typeName string
+		data     []byte
+		size     int
+		elements int
+	}{
+		{"Bytes", []byte{1, 2}, 3, 3},
+		{"Pairs", []byte{1, 2, 3}, 4, 2},
+		{"Constant", []byte{1, 2}, 2, 2},
+		{"Bounded", []byte{6, 1, 2}, 5, 5},
+		{"Called", []byte{6, 1, 2}, 5, 5},
+	} {
+		value := Decode(module, Targets[0], findType(module, c.typeName), c.data, 0)
+		array := value.Fields[len(value.Fields)-1]
+		if !array.Truncated || array.Error != "" || array.Size == nil || *array.Size != c.size || len(array.Elements) != c.elements {
+			t.Errorf("%s should end where its condition can still end it, or where its data does: %s %q", c.typeName, array, array.Error)
+		}
+	}
+	terminated := Decode(module, Targets[0], findType(module, "Terminated"), []byte{1, 2, 0, 9}, 0)
+	if terminated.Truncated || terminated.Error != "" || len(terminated.Fields[0].Elements) != 2 {
+		t.Errorf("a while array ending on its condition should be complete: %s %q", terminated, terminated.Error)
+	}
+	endless := Decode(module, Targets[0], findType(module, "Endless"), []byte{1}, 0)
+	if endless.Fields[0].Error != "evaluation limit exceeded" {
+		t.Errorf("an endless loop on no data should still hit the evaluation limit: %q", endless.Fields[0].Error)
+	}
+}
+
 func TestDecodeInputs(t *testing.T) {
 	module, diagnostics := Compile(inputsSource)
 	if len(diagnostics) > 0 {
