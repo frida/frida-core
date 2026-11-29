@@ -929,11 +929,7 @@ namespace Frida {
 
 	internal enum PatternDecodeMode {
 		FULL,
-		MEASURE;
-
-		public string to_nick () {
-			return Marshal.enum_to_nick<PatternDecodeMode> (this);
-		}
+		MEASURE,
 	}
 
 	/**
