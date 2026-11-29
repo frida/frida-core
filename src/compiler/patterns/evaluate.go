@@ -594,6 +594,10 @@ func (f *frame) discardFieldsFrom(index int) {
 			}
 		}
 	}
+	for _, gone := range discarded {
+		gone.parent = nil
+	}
+	f.value.settle()
 }
 
 func (f *frame) cursorOwner() *frame {

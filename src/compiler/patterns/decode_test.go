@@ -714,6 +714,105 @@ struct Packet {
 	}
 }
 
+func TestDecodeCarriesErrorToRoot(t *testing.T) {
+	const source = `
+fn refuse(u8 value) {
+	std::error("cannot format");
+};
+struct Inner {
+	u8 tag [[format("refuse")]];
+};
+struct Outer {
+	u8 first;
+	Inner inner;
+	u8 last;
+};
+`
+	module, diagnostics := Compile(source)
+	if len(diagnostics) > 0 {
+		t.Fatal(diagnostics)
+	}
+	outer := Decode(module, Targets[0], findType(module, "Outer"), []byte{1, 2, 3}, 0)
+	inner := outer.Fields[1]
+	if *outer.Size != 3 || outer.Error != "cannot format" || inner.Error != "cannot format" || inner.Fields[0].Error != "cannot format" {
+		t.Errorf("everything holding the error should carry it: %+v", outer)
+	}
+	if outer.Fields[0].Error != "" || outer.Fields[2].Error != "" {
+		t.Errorf("only what holds the error should carry it: %+v", outer)
+	}
+}
+
+func TestDecodeCarriesElementErrorToRoot(t *testing.T) {
+	const source = `
+struct Entry {
+	u8 tag;
+	std::assert(tag != 0, "zero tag");
+};
+struct Table {
+	u16 count;
+	Entry entries[count];
+};
+struct Stream {
+	Entry entries[while(!std::mem::eof())];
+};
+`
+	module, diagnostics := Compile(source)
+	if len(diagnostics) > 0 {
+		t.Fatal(diagnostics)
+	}
+	data := make([]byte, 2+2048)
+	binary.LittleEndian.PutUint16(data, 2048)
+	for i := range 2048 {
+		data[2+i] = 1
+	}
+	data[2+2000] = 0
+	table := Decode(module, Targets[0], findType(module, "Table"), data, 0)
+	stream := Decode(module, Targets[0], findType(module, "Stream"), data[2:], 0)
+	for _, value := range []*DecodedValue{table, stream} {
+		entries := value.Fields[len(value.Fields)-1]
+		if value.Truncated || value.Error != "assertion failed: zero tag" || entries.Error != value.Error || len(entries.Elements) != 1024 {
+			t.Errorf("%s should fail with element 2000's error rather than look truncated: %q", value.Type, value.Error)
+		}
+	}
+}
+
+func TestDecodeForgetsCaughtError(t *testing.T) {
+	const source = `
+fn refuse(u8 value) {
+	std::error("cannot format");
+};
+struct Checked {
+	u8 value;
+	std::assert(value == 0, "nonzero");
+};
+struct Guarded {
+	try {
+		Checked checked;
+	} catch {
+		u8 fallback [[format("refuse")]];
+	}
+};
+struct Formatted {
+	try {
+		u8 tag [[format("refuse")]];
+		Checked checked;
+	} catch {
+		u8 fallback;
+	}
+};
+`
+	module, diagnostics := Compile(source)
+	if len(diagnostics) > 0 {
+		t.Fatal(diagnostics)
+	}
+	if guarded := Decode(module, Targets[0], findType(module, "Guarded"), []byte{1}, 0); guarded.Error != "cannot format" {
+		t.Errorf("a caught error should be forgotten, and a later one kept: %s %q", guarded, guarded.Error)
+	}
+	if formatted := Decode(module, Targets[0], findType(module, "Formatted"), []byte{1}, 0); formatted.Error != "" {
+		t.Errorf("a discarded field's format error should go nowhere: %s %q", formatted, formatted.Error)
+	}
+}
+
 func TestDecodeArrayIndexInsideElement(t *testing.T) {
 	const source = `
 struct Entry {

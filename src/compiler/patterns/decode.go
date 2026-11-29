@@ -50,6 +50,7 @@ type DecodedValue struct {
 	pointee       *DecodedValue
 	ending        flow
 	storage       storage
+	parent        *DecodedValue
 }
 
 type storage int
@@ -847,6 +848,7 @@ func (d *decoder) dereference(node *DecodedValue, t *Pointer, base *Function, sc
 	})
 	node.Fields = []*DecodedValue{node.pointee}
 	node.frame = node.pointee.frame
+	node.contain(node.pointee)
 }
 
 func (d *decoder) decodeBitfield(value *DecodedValue, t *Bitfield, offset int, parent *frame) {
@@ -1266,6 +1268,25 @@ func (v *DecodedValue) fail(err error) {
 		return
 	}
 	v.Error = err.Error()
+	for ancestor := v.parent; ancestor != nil && ancestor.Error == ""; ancestor = ancestor.parent {
+		ancestor.Error = v.Error
+	}
+}
+
+func (v *DecodedValue) contain(child *DecodedValue) {
+	child.parent = v
+	if v.Error == "" {
+		v.Error = child.Error
+	}
+}
+
+func (v *DecodedValue) settle() {
+	v.Error = ""
+	for _, child := range v.Fields {
+		if v.Error == "" {
+			v.Error = child.Error
+		}
+	}
 }
 
 func (v *DecodedValue) end(ending flow) {
@@ -1308,8 +1329,8 @@ func (f *frame) placeNestedBitfield(field *Field) error {
 			if i < maxDecodedElements {
 				node.Elements = append(node.Elements, element)
 			}
+			node.contain(element)
 			if element.Error != "" {
-				node.fail(fmt.Errorf("%s", element.Error))
 				break
 			}
 		}
@@ -1323,6 +1344,7 @@ func (f *frame) placeNestedBitfield(field *Field) error {
 		node.Hidden = true
 	}
 	f.value.Fields = append(f.value.Fields, node)
+	f.value.contain(node)
 	f.nodes[field] = node
 	if node.Error != "" {
 		return fmt.Errorf("%s", node.Error)
@@ -1484,6 +1506,7 @@ func (f *frame) place(field *Field) error {
 	if node.Truncated {
 		f.value.Truncated = true
 	}
+	f.value.contain(node)
 	advances := (field.Address == nil || f.originOwner) && !field.NoUniqueAddress && field.Section == nil
 	if node.Size == nil {
 		if node.Error != "" {
@@ -1614,6 +1637,7 @@ func (d *decoder) decodeArray(value *DecodedValue, t *Array, offset int, scope *
 		if elementValue.Truncated {
 			value.Truncated = true
 		}
+		value.contain(elementValue)
 		if elementValue.Size == nil {
 			return
 		}
@@ -1659,6 +1683,7 @@ func (d *decoder) decodeWhileArray(value *DecodedValue, t *Array, offset int, sc
 		if elementValue.Truncated {
 			value.Truncated = true
 		}
+		value.contain(elementValue)
 		if elementValue.Size == nil {
 			return
 		}

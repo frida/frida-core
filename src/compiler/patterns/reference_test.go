@@ -97,18 +97,6 @@ func commentedOut(source string) bool {
 	return true
 }
 
-func decodedError(v *DecodedValue) string {
-	if v.Error != "" {
-		return v.Error
-	}
-	for _, child := range append(append([]*DecodedValue{}, v.Fields...), v.Elements...) {
-		if message := decodedError(child); message != "" {
-			return message
-		}
-	}
-	return ""
-}
-
 func TestReferenceSuite(t *testing.T) {
 	root := os.Getenv("PATTERN_LANGUAGE")
 	if root == "" {
@@ -132,7 +120,7 @@ func TestReferenceSuite(t *testing.T) {
 		if len(diagnostics) > 0 {
 			outcome = diagnostics[0].Error()
 		} else if module.Root != nil {
-			outcome = decodedError(DecodeWith(module, Targets[0], module.Root, data, 0, c.inputs))
+			outcome = DecodeWith(module, Targets[0], module.Root, data, 0, c.inputs).Error
 		}
 		if (outcome == "") != c.failing {
 			passed++
