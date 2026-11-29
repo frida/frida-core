@@ -410,7 +410,7 @@ func TestDecodeInputs(t *testing.T) {
 	if defaults.Fields[1].Value != integerJSON(7, true) || defaults.Fields[2].Value != "none" {
 		t.Errorf("unexpected defaults: %s", defaults)
 	}
-	provided := DecodeWith(module, Targets[0], module.Root, []byte{7}, 0, map[string]any{"scale": 3.0, "label": "given"}).Fields[0]
+	provided := DecodeWith(module, Targets[0], module.Root, []byte{7}, 0, 0, map[string]any{"scale": 3.0, "label": "given"}).Fields[0]
 	if provided.Fields[1].Value != integerJSON(21, true) || provided.Fields[2].Value != "given" {
 		t.Errorf("unexpected inputs: %s", provided)
 	}
@@ -985,6 +985,38 @@ struct Table {
 	if entries.Elements[0].Status != StatusComplete || entries.Status != StatusFailed || table.Status != StatusFailed ||
 		table.Error != "bad entry" {
 		t.Errorf("a failure past the kept elements should outlast a placement recovering beside it: %s %q", table.Status, table.Error)
+	}
+}
+
+func TestDecodeAtOffset(t *testing.T) {
+	const source = `
+struct Pair {
+	u8 first;
+	u8 second;
+	u8 *back : u8;
+};
+`
+	module, diagnostics := Compile(source)
+	if len(diagnostics) > 0 {
+		t.Fatal(diagnostics)
+	}
+	pair := findType(module, "Pair")
+	data := []byte{0xaa, 7, 1, 2, 1}
+	value := DecodeWith(module, Targets[0], pair, data, 0x1000, 2, nil)
+	if value.Offset != 2 || value.Address != "0x1002" || *value.Size != 3 || value.Status != StatusComplete {
+		t.Errorf("the value should start at the offset: %s", value)
+	}
+	if value.Fields[0].Value != integerJSON(1, false) || value.Fields[1].Offset != 3 {
+		t.Errorf("the fields should follow the offset: %s", value)
+	}
+	if back := DecodeWith(module, Targets[0], pair, data, 0, 2, nil).Fields[2]; back.Fields[0].Value != integerJSON(7, false) {
+		t.Errorf("a pointer should reach data ahead of the offset: %s", back)
+	}
+	if sliced := DecodeWith(module, Targets[0], pair, data[2:], 2, 0, nil).Fields[2]; sliced.Fields != nil {
+		t.Errorf("a pointer should not reach data sliced away: %s", sliced)
+	}
+	if cut := DecodeWith(module, Targets[0], pair, data, 0x1000, 3, nil); cut.Status != StatusTruncated {
+		t.Errorf("data ending past the offset should truncate the value: %s", cut)
 	}
 }
 

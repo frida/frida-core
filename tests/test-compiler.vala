@@ -687,6 +687,11 @@ struct Image { u8 magic[2]; u8 width; };
 				assert (wide.lookup ("Layout").size == 2);
 				var wide_value = yield wide.decode ("Layout", new Bytes ({ 1, 2 }), 0);
 				assert (wide_value.fields.get (0).value.get_uint64 () == 0x201);
+				var offset_options = new PatternDecodeOptions ();
+				offset_options.offset = 2;
+				var shifted = yield wide.decode ("Layout", new Bytes ({ 0, 0, 1, 2 }), 0x1000, offset_options);
+				assert (shifted.offset == 2 && shifted.address == 0x1002);
+				assert (shifted.fields.get (0).value.get_uint64 () == 0x201);
 
 				var data = new uint8[32];
 				data[0] = 94;
@@ -734,6 +739,9 @@ struct Image { u8 magic[2]; u8 width; };
 				var printing = yield compiler.compile ("printing.hexpat", options);
 				string output = yield printing.call_function ("Image", new Bytes ({ 0x89, 0x50, 7 }), 0x1000, 1, "describe");
 				assert (output == "width 7");
+				string shifted_output = yield printing.call_function ("Image", new Bytes ({ 0, 0, 0x89, 0x50, 9 }), 0x1000, 1,
+					"describe", offset_options);
+				assert (shifted_output == "width 9");
 
 				var truncated = yield module.decode ("Player", new Bytes (data[:20]), 0x1000);
 				assert (truncated.status == PatternValueStatus.TRUNCATED && truncated.error == null);

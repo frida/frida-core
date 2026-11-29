@@ -126,14 +126,14 @@ struct Pair {
 	}
 	data := []byte{1, 2}
 	value := Decode(module, Targets[0], pair, data, 0)
-	output, err := CallFunction(module, Targets[0], pair, data, 0, nil, value.ID, "greet")
+	output, err := CallFunction(module, Targets[0], pair, data, 0, 0, nil, value.ID, "greet")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if output != "1 is 2" {
 		t.Errorf("unexpected output %q", output)
 	}
-	if _, err := CallFunction(module, Targets[0], pair, data, 0, nil, 99, "greet"); err == nil {
+	if _, err := CallFunction(module, Targets[0], pair, data, 0, 0, nil, 99, "greet"); err == nil {
 		t.Error("an unknown pattern should fail")
 	}
 }

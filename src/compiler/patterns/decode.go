@@ -103,16 +103,16 @@ const (
 
 func DecodeSource(source string, typeName string, data []byte, address uint64, target Target, inputs map[string]any) (string, error) {
 	module, diagnostics := Compile(source)
-	return DecodeType(module, diagnostics, typeName, data, address, target, inputs)
+	return DecodeType(module, diagnostics, typeName, data, address, 0, target, inputs)
 }
 
-func DecodeType(module *Module, diagnostics []Diagnostic, typeName string, data []byte, address uint64, target Target,
+func DecodeType(module *Module, diagnostics []Diagnostic, typeName string, data []byte, address uint64, offset int, target Target,
 	inputs map[string]any) (string, error) {
 	t, err := lookupType(module, diagnostics, typeName)
 	if err != nil {
 		return "", err
 	}
-	value := DecodeWith(module, target, t, data, address, inputs)
+	value := DecodeWith(module, target, t, data, address, offset, inputs)
 	encoded, err := json.Marshal(value)
 	return string(encoded), err
 }
@@ -120,16 +120,16 @@ func DecodeType(module *Module, diagnostics []Diagnostic, typeName string, data 
 func CallFunctionSource(source string, typeName string, data []byte, address uint64, target Target, inputs map[string]any, patternID int,
 	functionName string) (string, error) {
 	module, diagnostics := Compile(source)
-	return CallTypeFunction(module, diagnostics, typeName, data, address, target, inputs, patternID, functionName)
+	return CallTypeFunction(module, diagnostics, typeName, data, address, 0, target, inputs, patternID, functionName)
 }
 
-func CallTypeFunction(module *Module, diagnostics []Diagnostic, typeName string, data []byte, address uint64, target Target,
-	inputs map[string]any, patternID int, functionName string) (string, error) {
+func CallTypeFunction(module *Module, diagnostics []Diagnostic, typeName string, data []byte, address uint64, offset int,
+	target Target, inputs map[string]any, patternID int, functionName string) (string, error) {
 	t, err := lookupType(module, diagnostics, typeName)
 	if err != nil {
 		return "", err
 	}
-	output, err := CallFunction(module, target, t, data, address, inputs, patternID, functionName)
+	output, err := CallFunction(module, target, t, data, address, offset, inputs, patternID, functionName)
 	if err != nil {
 		return "", err
 	}
@@ -152,25 +152,25 @@ func lookupType(module *Module, diagnostics []Diagnostic, typeName string) (Type
 }
 
 func Decode(module *Module, target Target, t Type, data []byte, address uint64) *DecodedValue {
-	return DecodeWith(module, target, t, data, address, nil)
+	return DecodeWith(module, target, t, data, address, 0, nil)
 }
 
-func DecodeWith(module *Module, target Target, t Type, data []byte, address uint64, inputs map[string]any) *DecodedValue {
+func DecodeWith(module *Module, target Target, t Type, data []byte, address uint64, offset int, inputs map[string]any) *DecodedValue {
 	d := newDecoder(module, target, data, address, inputs)
-	root := d.decode("", t, 0, nil)
+	root := d.decode("", t, offset, nil)
 	d.format()
 	identify(root)
 	return root
 }
 
-func CallFunction(module *Module, target Target, t Type, data []byte, address uint64, inputs map[string]any, patternID int,
-	functionName string) (string, error) {
+func CallFunction(module *Module, target Target, t Type, data []byte, address uint64, offset int, inputs map[string]any,
+	patternID int, functionName string) (string, error) {
 	function := module.function(functionName)
 	if function == nil {
 		return "", fmt.Errorf("unknown function %s", functionName)
 	}
 	d := newDecoder(module, target, data, address, inputs)
-	root := d.decode("", t, 0, nil)
+	root := d.decode("", t, offset, nil)
 	d.format()
 	identify(root)
 	pattern := root.find(patternID)

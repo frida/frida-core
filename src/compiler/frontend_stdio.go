@@ -35,6 +35,7 @@ type BackendRequest struct {
 	TypeName         string         `json:"type_name,omitempty"`
 	Data             string         `json:"data,omitempty"`
 	Address          string         `json:"address,omitempty"`
+	Offset           int            `json:"offset,omitempty"`
 	Arch             string         `json:"arch,omitempty"`
 	Pattern          int            `json:"pattern,omitempty"`
 	Function         string         `json:"function,omitempty"`
@@ -335,7 +336,7 @@ func decodePatternRequest(req BackendRequest) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return decodePattern(patternQueryFromRequest(req), req.TypeName, data, address, req.Inputs)
+	return decodePattern(patternQueryFromRequest(req), req.TypeName, data, address, req.Offset, req.Inputs)
 }
 
 func callPatternFunctionRequest(req BackendRequest) (string, error) {
@@ -343,7 +344,8 @@ func callPatternFunctionRequest(req BackendRequest) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return callPatternFunction(patternQueryFromRequest(req), req.TypeName, data, address, req.Inputs, req.Pattern, req.Function)
+	return callPatternFunction(patternQueryFromRequest(req), req.TypeName, data, address, req.Offset, req.Inputs, req.Pattern,
+		req.Function)
 }
 
 func patternRequestData(req BackendRequest) ([]byte, uint64, error) {

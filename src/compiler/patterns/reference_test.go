@@ -120,7 +120,7 @@ func TestReferenceSuite(t *testing.T) {
 		if len(diagnostics) > 0 {
 			outcome = diagnostics[0].Error()
 		} else if module.Root != nil {
-			outcome = DecodeWith(module, Targets[0], module.Root, data, 0, c.inputs).Error
+			outcome = DecodeWith(module, Targets[0], module.Root, data, 0, 0, c.inputs).Error
 		}
 		if (outcome == "") != c.failing {
 			passed++

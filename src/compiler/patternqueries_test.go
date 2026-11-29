@@ -10,7 +10,7 @@ func TestDecodePatternWithDefines(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "layout.hexpat"), "#ifdef WIDE\nstruct Layout { u16 value; };\n#else\nstruct Layout { u8 value; };\n#endif\n")
 	query := patternQuery{projectRoot: dir, entrypoint: "layout.hexpat", defines: map[string]any{"WIDE": ""}}
-	result, err := decodePattern(query, "Layout", []byte{1, 2}, 0, nil)
+	result, err := decodePattern(query, "Layout", []byte{1, 2}, 0, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

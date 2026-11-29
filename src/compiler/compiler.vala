@@ -599,6 +599,8 @@ namespace Frida {
 				Cancellable? cancellable) throws Error, IOError {
 			CompilerBackend.check_available ();
 
+			PatternDecodeOptions opts = (options != null) ? options : new PatternDecodeOptions ();
+
 			string? result = null;
 			string? error_message = null;
 			CompilerBackend.PatternResultFunc on_result = (r, e) => {
@@ -607,8 +609,8 @@ namespace Frida {
 				schedule_on_frida_thread (decode_value.callback);
 			};
 
-			CompilerBackend.Patterns.decode (project_root, entrypoint, type_name, data.get_data (), address, platform, arch,
-				defines, PatternJson.serialize_inputs (options), (owned) on_result);
+			CompilerBackend.Patterns.decode (project_root, entrypoint, type_name, data.get_data (), address, opts.offset, platform,
+				arch, defines, PatternJson.serialize_inputs (opts), (owned) on_result);
 			yield;
 
 			if (error_message != null)
@@ -622,6 +624,8 @@ namespace Frida {
 				PatternDecodeOptions? options, Cancellable? cancellable) throws Error, IOError {
 			CompilerBackend.check_available ();
 
+			PatternDecodeOptions opts = (options != null) ? options : new PatternDecodeOptions ();
+
 			string? result = null;
 			string? error_message = null;
 			CompilerBackend.PatternResultFunc on_result = (r, e) => {
@@ -630,8 +634,8 @@ namespace Frida {
 				schedule_on_frida_thread (call_value_function.callback);
 			};
 
-			CompilerBackend.Patterns.call (project_root, entrypoint, type_name, data.get_data (), address, platform, arch,
-				defines, PatternJson.serialize_inputs (options), pattern, function, (owned) on_result);
+			CompilerBackend.Patterns.call (project_root, entrypoint, type_name, data.get_data (), address, opts.offset, platform,
+				arch, defines, PatternJson.serialize_inputs (opts), pattern, function, (owned) on_result);
 			yield;
 
 			if (error_message != null)
@@ -865,6 +869,16 @@ namespace Frida {
 	 * {@link PatternModule.call_function}.
 	 */
 	public sealed class PatternDecodeOptions : Object {
+		/**
+		 * Where in the data the value starts, as an offset from the
+		 * beginning of the data.
+		 */
+		public uint64 offset {
+			get;
+			set;
+			default = 0;
+		}
+
 		/**
 		 * Values for the module's `in` variables, by name.
 		 */
@@ -1683,7 +1697,8 @@ namespace Frida {
 		}
 
 		/**
-		 * The offset in bytes from the root value.
+		 * The offset in bytes into the data, or into the section the value
+		 * lives in.
 		 */
 		public uint64 offset {
 			get;
@@ -2739,11 +2754,11 @@ namespace Frida {
 
 			[CCode (has_target = false)]
 			private delegate void DecodeFunc (string project_root, string entrypoint, string type_name, uint8[] data, uint64 address,
-				string platform, string arch, string? defines, string? inputs, owned PatternResultFunc on_result);
+				uint64 offset, string platform, string arch, string? defines, string? inputs, owned PatternResultFunc on_result);
 
 			[CCode (has_target = false)]
 			private delegate void CallFunc (string project_root, string entrypoint, string type_name, uint8[] data, uint64 address,
-				string platform, string arch, string? defines, string? inputs, uint pattern, string function,
+				uint64 offset, string platform, string arch, string? defines, string? inputs, uint pattern, string function,
 				owned PatternResultFunc on_result);
 
 			private DescribeFunc? describe;
@@ -2829,16 +2844,17 @@ namespace Frida {
 		}
 
 		private static void executable_patterns_decode (string project_root, string entrypoint, string type_name, uint8[] data,
-				uint64 address, string platform, string arch, string? defines, string? inputs, owned PatternResultFunc on_result) {
-			backend_process.decode_pattern (project_root, entrypoint, type_name, data, address, platform, arch, defines, inputs,
-				(owned) on_result);
+				uint64 address, uint64 offset, string platform, string arch, string? defines, string? inputs,
+				owned PatternResultFunc on_result) {
+			backend_process.decode_pattern (project_root, entrypoint, type_name, data, address, offset, platform, arch, defines,
+				inputs, (owned) on_result);
 		}
 
 		private static void executable_patterns_call (string project_root, string entrypoint, string type_name, uint8[] data,
-				uint64 address, string platform, string arch, string? defines, string? inputs, uint pattern, string function,
-				owned PatternResultFunc on_result) {
-			backend_process.call_pattern_function (project_root, entrypoint, type_name, data, address, platform, arch, defines,
-				inputs, pattern, function, (owned) on_result);
+				uint64 address, uint64 offset, string platform, string arch, string? defines, string? inputs, uint pattern,
+				string function, owned PatternResultFunc on_result) {
+			backend_process.call_pattern_function (project_root, entrypoint, type_name, data, address, offset, platform, arch,
+				defines, inputs, pattern, function, (owned) on_result);
 		}
 
 		private class BackendProcess : Object {
@@ -3150,24 +3166,7 @@ namespace Frida {
 			}
 
 			public void decode_pattern (string project_root, string entrypoint, string type_name, uint8[] data, uint64 address,
-					string platform, string arch, string? defines, string? inputs, owned PatternResultFunc on_result) {
-				try {
-					ensure_started ();
-				} catch (GLib.Error e) {
-					on_result (null, e.message);
-					return;
-				}
-
-				uint request_id = allocate_request_id ();
-
-				pending_pattern_requests[request_id] = new PendingPatternRequest ((owned) on_result);
-
-				post_message (make_patterns_decode_request (request_id, project_root, entrypoint, type_name, data, address, platform,
-					arch, defines, inputs));
-			}
-
-			public void call_pattern_function (string project_root, string entrypoint, string type_name, uint8[] data,
-					uint64 address, string platform, string arch, string? defines, string? inputs, uint pattern, string function,
+					uint64 offset, string platform, string arch, string? defines, string? inputs,
 					owned PatternResultFunc on_result) {
 				try {
 					ensure_started ();
@@ -3180,8 +3179,26 @@ namespace Frida {
 
 				pending_pattern_requests[request_id] = new PendingPatternRequest ((owned) on_result);
 
-				post_message (make_patterns_call_request (request_id, project_root, entrypoint, type_name, data, address, platform,
-					arch, defines, inputs, pattern, function));
+				post_message (make_patterns_decode_request (request_id, project_root, entrypoint, type_name, data, address, offset,
+					platform, arch, defines, inputs));
+			}
+
+			public void call_pattern_function (string project_root, string entrypoint, string type_name, uint8[] data,
+					uint64 address, uint64 offset, string platform, string arch, string? defines, string? inputs, uint pattern,
+					string function, owned PatternResultFunc on_result) {
+				try {
+					ensure_started ();
+				} catch (GLib.Error e) {
+					on_result (null, e.message);
+					return;
+				}
+
+				uint request_id = allocate_request_id ();
+
+				pending_pattern_requests[request_id] = new PendingPatternRequest ((owned) on_result);
+
+				post_message (make_patterns_call_request (request_id, project_root, entrypoint, type_name, data, address, offset,
+					platform, arch, defines, inputs, pattern, function));
 			}
 
 			private class PendingPatternRequest {
@@ -3351,19 +3368,19 @@ namespace Frida {
 			}
 
 			private static string make_patterns_decode_request (uint id, string project_root, string entrypoint, string type_name,
-					uint8[] data, uint64 address, string platform, string arch, string? defines, string? inputs) {
+					uint8[] data, uint64 address, uint64 offset, string platform, string arch, string? defines, string? inputs) {
 				var builder = begin_patterns_data_request ("patterns:decode", id, project_root, entrypoint, type_name, data, address,
-					platform, arch, defines, inputs);
+					offset, platform, arch, defines, inputs);
 				builder.end_object ();
 
 				return Json.to_string (builder.get_root (), false);
 			}
 
 			private static string make_patterns_call_request (uint id, string project_root, string entrypoint, string type_name,
-					uint8[] data, uint64 address, string platform, string arch, string? defines, string? inputs, uint pattern,
-					string function) {
+					uint8[] data, uint64 address, uint64 offset, string platform, string arch, string? defines, string? inputs,
+					uint pattern, string function) {
 				var builder = begin_patterns_data_request ("patterns:call", id, project_root, entrypoint, type_name, data, address,
-					platform, arch, defines, inputs);
+					offset, platform, arch, defines, inputs);
 				builder
 					.set_member_name ("pattern")
 					.add_int_value (pattern)
@@ -3375,7 +3392,8 @@ namespace Frida {
 			}
 
 			private static Json.Builder begin_patterns_data_request (string type, uint id, string project_root, string entrypoint,
-					string type_name, uint8[] data, uint64 address, string platform, string arch, string? defines, string? inputs) {
+					string type_name, uint8[] data, uint64 address, uint64 offset, string platform, string arch, string? defines,
+					string? inputs) {
 				var builder = new Json.Builder ();
 
 				builder
@@ -3394,6 +3412,8 @@ namespace Frida {
 						.add_string_value (Base64.encode (data))
 						.set_member_name ("address")
 						.add_string_value (("0x%" + uint64.FORMAT_MODIFIER + "x").printf (address))
+						.set_member_name ("offset")
+						.add_int_value ((int64) offset)
 						.set_member_name ("platform")
 						.add_string_value (platform)
 						.set_member_name ("arch")
