@@ -296,6 +296,42 @@ bitfield Flags {
 	}
 }
 
+func TestDecodeBitfieldMembersThroughParent(t *testing.T) {
+	const source = `
+bitfield Flags {
+	padded : 1;
+	padding : 7;
+};
+struct Header {
+	Flags flags;
+};
+struct Payload {
+	if (parent.flags.padded) {
+		u8 padLength;
+	}
+	if (parent.parent.header.flags.padded) {
+		u8 marker;
+	}
+};
+struct Frame {
+	Flags flags;
+	Payload payload;
+};
+struct File {
+	Header header;
+	Frame frame;
+};
+`
+	decoded, err := DecodeSource(source, "File", []byte{1, 1, 7, 9}, 0, Targets[0], nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(decoded, "is not available") || !strings.Contains(decoded, `"name":"padLength","type":"u8","address":"0x2"`) ||
+		!strings.Contains(decoded, `"name":"marker","type":"u8","address":"0x3"`) {
+		t.Errorf("parent should reach into a bitfield as a field of one's own does: %s", decoded)
+	}
+}
+
 func TestDecodeEnumOverEncodedValue(t *testing.T) {
 	const source = `
 fn varint_value(ref auto value) {

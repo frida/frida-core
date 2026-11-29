@@ -424,19 +424,11 @@ func (f *frame) parentNode(depth int, path []string) (*DecodedValue, error) {
 	if err != nil {
 		return nil, err
 	}
-	var node *DecodedValue
+	node := scope.value
 	for _, name := range path {
-		if scope == nil {
+		if node, err = node.member(name); err != nil {
 			return nil, fmt.Errorf("parent.%s is not available", strings.Join(path, "."))
 		}
-		node = scope.nodeNamed(name)
-		if node == nil {
-			node = scope.localNamed(name)
-		}
-		if node == nil {
-			return nil, fmt.Errorf("parent.%s is not available", strings.Join(path, "."))
-		}
-		scope = node.frame
 	}
 	return node, nil
 }
