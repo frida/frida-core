@@ -25,7 +25,7 @@ const (
 	maxCallDepth       = 64
 )
 
-var errTruncated = fmt.Errorf("the data ended before the runtimeValue could be read")
+var errTruncated = fmt.Errorf("the data ended before the value could be read")
 
 func (f *frame) execute(statements []Statement) (flow, runtimeValue, error) {
 	for _, statement := range statements {
@@ -360,19 +360,34 @@ func (f *frame) element(v *Index) (*DecodedValue, error) {
 	return nil, fmt.Errorf("value cannot be indexed")
 }
 
-func (v *DecodedValue) runtimeValue() runtimeValue {
-	if v.typ == nil {
-		return v.raw
+func (v *DecodedValue) runtimeValue() (runtimeValue, error) {
+	raw, err := v.read()
+	if err != nil || v.typ == nil {
+		return raw, err
 	}
 	enum, isEnum := Unalias(v.typ).(*Enum)
 	if !isEnum {
-		return v.raw
+		return raw, nil
 	}
-	number, err := toInt(v.raw)
+	number, err := toInt(raw)
 	if err != nil {
-		return v.raw
+		return raw, nil
 	}
-	return enumValue{enum: enum, value: number}
+	return enumValue{enum: enum, value: number}, nil
+}
+
+func (v *DecodedValue) read() (runtimeValue, error) {
+	if v.raw == nil {
+		return nil, v.missing(nil)
+	}
+	return v.raw, nil
+}
+
+func (v *DecodedValue) missing(err error) error {
+	if v.Truncated {
+		return errTruncated
+	}
+	return err
 }
 
 func (f *frame) memberOf(v *MemberOf) (*DecodedValue, error) {
@@ -415,7 +430,7 @@ func (v *DecodedValue) member(name string) (*DecodedValue, error) {
 			return field, nil
 		}
 	}
-	return nil, fmt.Errorf("%s is not available", name)
+	return nil, v.missing(fmt.Errorf("%s is not available", name))
 }
 
 func (f *frame) scalarLocalNamed(name string) *Local {
@@ -480,18 +495,29 @@ func (f *frame) global(ref *GlobalRef) (runtimeValue, error) {
 		if !isDecoded {
 			return nil, fmt.Errorf("%s is not available", ref.Field.Name)
 		}
-		current = node.raw
+		raw, err := node.read()
+		if err != nil {
+			return nil, err
+		}
+		current = raw
 	}
 	for _, name := range ref.Rest {
 		node, isPattern := current.(*DecodedValue)
-		if !isPattern || node.frame == nil {
+		if !isPattern {
 			return nil, fmt.Errorf("%s has no fields", strings.Join(ref.Path, "."))
+		}
+		if node.frame == nil {
+			return nil, node.missing(fmt.Errorf("%s has no fields", strings.Join(ref.Path, ".")))
 		}
 		child := node.frame.nodeNamed(name)
 		if child == nil {
-			return nil, fmt.Errorf("%s is not available", strings.Join(ref.Path, "."))
+			return nil, node.missing(fmt.Errorf("%s is not available", strings.Join(ref.Path, ".")))
 		}
-		current = child.raw
+		raw, err := child.read()
+		if err != nil {
+			return nil, err
+		}
+		current = raw
 	}
 	return current, nil
 }
@@ -604,13 +630,13 @@ func (f *frame) eval(v Value) (runtimeValue, error) {
 		if err != nil {
 			return nil, err
 		}
-		return node.runtimeValue(), nil
+		return node.runtimeValue()
 	case *ParentFieldRef:
 		node, err := f.parentNode(v.Depth, v.Path)
 		if err != nil {
 			return nil, err
 		}
-		return node.runtimeValue(), nil
+		return node.runtimeValue()
 	case *LocalRef:
 		return f.lookupLocal(v.Local)
 	case *BitRef:
@@ -618,7 +644,7 @@ func (f *frame) eval(v Value) (runtimeValue, error) {
 		if !isDecoded {
 			return nil, fmt.Errorf("%s is not available", v.Member.Name)
 		}
-		return node.runtimeValue(), nil
+		return node.runtimeValue()
 	case *GlobalRef:
 		return f.global(v)
 	case *ArrayValue:
@@ -636,13 +662,13 @@ func (f *frame) eval(v Value) (runtimeValue, error) {
 		if err != nil {
 			return nil, err
 		}
-		return element.runtimeValue(), nil
+		return element.runtimeValue()
 	case *MemberOf:
 		member, err := f.memberOf(v)
 		if err != nil {
 			return nil, err
 		}
-		return member.runtimeValue(), nil
+		return member.runtimeValue()
 	case *Cursor:
 		f.decoder.note(readsCursor)
 		owner := f.cursorOwner()
@@ -1269,7 +1295,7 @@ func toInt(v runtimeValue) (int64, error) {
 			return toInt(number)
 		}
 	case nil:
-		return 0, fmt.Errorf("runtimeValue is not available")
+		return 0, fmt.Errorf("value is not available")
 	}
 	return 0, fmt.Errorf("expected a number")
 }

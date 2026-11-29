@@ -361,7 +361,11 @@ func defineCoreBuiltins() {
 			if node.Formatted != "" {
 				return node.Formatted, nil
 			}
-			return display(node.runtimeValue()), nil
+			value, err := node.runtimeValue()
+			if err != nil {
+				return nil, err
+			}
+			return display(value), nil
 		}
 		return display(args[0]), nil
 	})

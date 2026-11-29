@@ -508,6 +508,54 @@ struct Frame {
 	}
 }
 
+func TestDecodeReadingCutOffValueTruncates(t *testing.T) {
+	const source = `
+enum Kind : u8 { Text = 1 };
+struct Sized {
+	u8 length;
+	u8 data[length];
+};
+struct Conditional {
+	u16 value;
+	if (value == 1) {
+		u8 extra;
+	}
+};
+struct Tagged {
+	u8 first;
+	Kind kind;
+	match (kind) {
+		(Kind::Text): char text[];
+	}
+};
+fn nothing() {
+};
+struct Unavailable {
+	u8 data[nothing()];
+};
+`
+	module, diagnostics := Compile(source)
+	if len(diagnostics) > 0 {
+		t.Fatal(diagnostics)
+	}
+	for _, c := range []struct {
+		typeName string
+		data     []byte
+	}{
+		{"Sized", nil},
+		{"Conditional", []byte{1}},
+		{"Tagged", []byte{1}},
+	} {
+		if value := Decode(module, Targets[0], findType(module, c.typeName), c.data, 0); !value.Truncated || value.Error != "" {
+			t.Errorf("%s should be truncated without an error: %s %q", c.typeName, value, value.Error)
+		}
+	}
+	if value := Decode(module, Targets[0], findType(module, "Unavailable"), []byte{1}, 0); value.Truncated ||
+		value.Error != "value is not available" {
+		t.Errorf("a value that is not there for other reasons should still fail: %s %q", value, value.Error)
+	}
+}
+
 func TestDecodeEnumOverEncodedValue(t *testing.T) {
 	const source = `
 fn varint_value(ref auto value) {

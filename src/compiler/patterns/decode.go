@@ -439,7 +439,7 @@ func (f *frame) node(path []*Field) (*DecodedValue, error) {
 			node = scope.nodeNamed(field.Name)
 		}
 		if node == nil {
-			return nil, fmt.Errorf("%s is not available", field.Name)
+			return nil, scope.value.missing(fmt.Errorf("%s is not available", field.Name))
 		}
 		if node.pointee != nil {
 			node = node.pointee
@@ -448,7 +448,7 @@ func (f *frame) node(path []*Field) (*DecodedValue, error) {
 			return node, nil
 		}
 		if node.frame == nil {
-			return nil, fmt.Errorf("%s has no fields", field.Name)
+			return nil, node.missing(fmt.Errorf("%s has no fields", field.Name))
 		}
 		scope = node.frame
 	}
@@ -462,7 +462,9 @@ func (f *frame) parentNode(depth int, path []string) (*DecodedValue, error) {
 	}
 	node := scope.value
 	for _, name := range path {
-		if node, err = node.member(name); err != nil {
+		if node, err = node.member(name); err == errTruncated {
+			return nil, err
+		} else if err != nil {
 			return nil, fmt.Errorf("parent.%s is not available", strings.Join(path, "."))
 		}
 	}
