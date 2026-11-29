@@ -737,10 +737,10 @@ struct Image { u8 magic[2]; u8 width; };
 				assert (visualized.fields.get (2).to_variant ().lookup_value ("visualizer", null) != null);
 
 				var printing = yield compiler.compile ("printing.hexpat", options);
-				string output = yield printing.call_function ("Image", new Bytes ({ 0x89, 0x50, 7 }), 0x1000, 1, "describe");
+				string output = yield printing.call_function (1, "describe", "Image", new Bytes ({ 0x89, 0x50, 7 }), 0x1000);
 				assert (output == "width 7");
-				string shifted_output = yield printing.call_function ("Image", new Bytes ({ 0, 0, 0x89, 0x50, 9 }), 0x1000, 1,
-					"describe", offset_options);
+				string shifted_output = yield printing.call_function (1, "describe", "Image",
+					new Bytes ({ 0, 0, 0x89, 0x50, 9 }), 0x1000, offset_options);
 				assert (shifted_output == "width 9");
 
 				var truncated = yield module.decode ("Player", new Bytes (data[:20]), 0x1000);

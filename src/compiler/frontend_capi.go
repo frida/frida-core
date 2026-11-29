@@ -398,8 +398,8 @@ func _frida_compiler_backend_patterns_decode(cProjectRoot, cEntrypoint, cTypeNam
 }
 
 //export _frida_compiler_backend_patterns_call
-func _frida_compiler_backend_patterns_call(cProjectRoot, cEntrypoint, cTypeName *C.char, cData *C.uint8_t, dataLength C.int,
-	address, offset C.uint64_t, cPlatform, cArch, cDefines, cInputs *C.char, patternID C.uint, cFunctionName *C.char,
+func _frida_compiler_backend_patterns_call(cProjectRoot, cEntrypoint *C.char, patternID C.uint, cFunctionName, cTypeName *C.char,
+	cData *C.uint8_t, dataLength C.int, address, offset C.uint64_t, cPlatform, cArch, cDefines, cInputs *C.char,
 	onResultFn C.FridaPatternResultFunc, onResultData unsafe.Pointer, onResultDataDestroy C.FridaDestroyFunc) {
 	query := patternQueryFromC(cProjectRoot, cEntrypoint, cPlatform, cArch, cDefines)
 	typeName := C.GoString(cTypeName)
@@ -411,7 +411,7 @@ func _frida_compiler_backend_patterns_call(cProjectRoot, cEntrypoint, cTypeName 
 	go func() {
 		defer onResult.Dispose()
 
-		result, err := callPatternFunction(query, typeName, data, uint64(address), int(offset), inputs, int(patternID), functionName)
+		result, err := callPatternFunction(query, int(patternID), functionName, typeName, data, uint64(address), int(offset), inputs)
 		invokePatternResultFunc(onResult, result, err)
 	}()
 }

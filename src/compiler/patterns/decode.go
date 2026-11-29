@@ -128,19 +128,19 @@ func MeasureType(module *Module, diagnostics []Diagnostic, typeName string, data
 	return string(encoded), err
 }
 
-func CallFunctionSource(source string, typeName string, data []byte, address uint64, target Target, inputs map[string]any, patternID int,
-	functionName string) (string, error) {
+func CallFunctionSource(source string, patternID int, functionName string, typeName string, data []byte, address uint64, target Target,
+	inputs map[string]any) (string, error) {
 	module, diagnostics := Compile(source)
-	return CallTypeFunction(module, diagnostics, typeName, data, address, 0, target, inputs, patternID, functionName)
+	return CallTypeFunction(module, diagnostics, patternID, functionName, typeName, data, address, 0, target, inputs)
 }
 
-func CallTypeFunction(module *Module, diagnostics []Diagnostic, typeName string, data []byte, address uint64, offset int,
-	target Target, inputs map[string]any, patternID int, functionName string) (string, error) {
+func CallTypeFunction(module *Module, diagnostics []Diagnostic, patternID int, functionName string, typeName string, data []byte,
+	address uint64, offset int, target Target, inputs map[string]any) (string, error) {
 	t, err := lookupType(module, diagnostics, typeName)
 	if err != nil {
 		return "", err
 	}
-	output, err := CallFunction(module, target, t, data, address, offset, inputs, patternID, functionName)
+	output, err := CallFunction(module, target, patternID, functionName, t, data, address, offset, inputs)
 	if err != nil {
 		return "", err
 	}
@@ -180,8 +180,8 @@ func Measure(module *Module, target Target, t Type, data []byte, address uint64,
 	return root
 }
 
-func CallFunction(module *Module, target Target, t Type, data []byte, address uint64, offset int, inputs map[string]any,
-	patternID int, functionName string) (string, error) {
+func CallFunction(module *Module, target Target, patternID int, functionName string, t Type, data []byte, address uint64, offset int,
+	inputs map[string]any) (string, error) {
 	function := module.function(functionName)
 	if function == nil {
 		return "", fmt.Errorf("unknown function %s", functionName)

@@ -349,8 +349,8 @@ func callPatternFunctionRequest(req BackendRequest) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return callPatternFunction(patternQueryFromRequest(req), req.TypeName, data, address, req.Offset, req.Inputs, req.Pattern,
-		req.Function)
+	return callPatternFunction(patternQueryFromRequest(req), req.Pattern, req.Function, req.TypeName, data, address, req.Offset,
+		req.Inputs)
 }
 
 func patternRequestData(req BackendRequest) ([]byte, uint64, error) {

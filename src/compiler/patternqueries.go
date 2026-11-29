@@ -45,14 +45,14 @@ func decodePattern(query patternQuery, typeName string, data []byte, address uin
 	return result, c.displayError(err)
 }
 
-func callPatternFunction(query patternQuery, typeName string, data []byte, address uint64, offset int, inputs map[string]any,
-	patternID int, functionName string) (string, error) {
+func callPatternFunction(query patternQuery, patternID int, functionName string, typeName string, data []byte, address uint64,
+	offset int, inputs map[string]any) (string, error) {
 	c, err := query.compile()
 	if err != nil {
 		return "", err
 	}
-	result, err := patterns.CallTypeFunction(c.module, c.diagnostics, typeName, data, address, offset, c.target, inputs, patternID,
-		functionName)
+	result, err := patterns.CallTypeFunction(c.module, c.diagnostics, patternID, functionName, typeName, data, address, offset,
+		c.target, inputs)
 	return result, c.displayError(err)
 }
 

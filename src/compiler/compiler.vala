@@ -620,7 +620,7 @@ namespace Frida {
 		}
 
 		internal async string call_value_function (string project_root, string entrypoint, string platform, string arch,
-				string? defines, string type_name, Bytes data, uint64 address, uint pattern, string function,
+				string? defines, uint pattern, string function, string type_name, Bytes data, uint64 address,
 				PatternDecodeOptions? options, Cancellable? cancellable) throws Error, IOError {
 			CompilerBackend.check_available ();
 
@@ -634,8 +634,8 @@ namespace Frida {
 				schedule_on_frida_thread (call_value_function.callback);
 			};
 
-			CompilerBackend.Patterns.call (project_root, entrypoint, type_name, data.get_data (), address, opts.offset, platform,
-				arch, defines, PatternJson.serialize_inputs (opts), pattern, function, (owned) on_result);
+			CompilerBackend.Patterns.call (project_root, entrypoint, pattern, function, type_name, data.get_data (), address,
+				opts.offset, platform, arch, defines, PatternJson.serialize_inputs (opts), (owned) on_result);
 			yield;
 
 			if (error_message != null)
@@ -851,42 +851,42 @@ namespace Frida {
 		 * identified by @pattern, the way hex::inline_visualize("button")
 		 * does when clicked.
 		 *
+		 * @param pattern the PatternValue.id of the value to pass
+		 * @param function the name of the function to call
 		 * @param type_name the type to decode
 		 * @param data the bytes to decode
 		 * @param address the address @data was read from
-		 * @param pattern the PatternValue.id of the value to pass
-		 * @param function the name of the function to call
 		 * @param options the values to decode with
 		 * @return what the function printed
 		 */
-		public async string call_function (string type_name, Bytes data, uint64 address, uint pattern, string function,
+		public async string call_function (uint pattern, string function, string type_name, Bytes data, uint64 address,
 				PatternDecodeOptions? options = null, Cancellable? cancellable = null) throws Error, IOError {
-			return yield compiler.call_value_function (project_root, entrypoint, platform, arch, defines, type_name, data, address,
-				pattern, function, options, cancellable);
+			return yield compiler.call_value_function (project_root, entrypoint, platform, arch, defines, pattern, function,
+				type_name, data, address, options, cancellable);
 		}
 
-		public string call_function_sync (string type_name, Bytes data, uint64 address, uint pattern, string function,
+		public string call_function_sync (uint pattern, string function, string type_name, Bytes data, uint64 address,
 				PatternDecodeOptions? options = null, Cancellable? cancellable = null) throws Error, IOError {
 			var task = create<CallFunctionTask> ();
+			task.pattern = pattern;
+			task.function = function;
 			task.type_name = type_name;
 			task.data = data;
 			task.address = address;
-			task.pattern = pattern;
-			task.function = function;
 			task.options = options;
 			return task.execute (cancellable);
 		}
 
 		private class CallFunctionTask : PatternModuleTask<string> {
+			public uint pattern;
+			public string function;
 			public string type_name;
 			public Bytes data;
 			public uint64 address;
-			public uint pattern;
-			public string function;
 			public PatternDecodeOptions? options;
 
 			protected override async string perform_operation () throws Error, IOError {
-				return yield parent.call_function (type_name, data, address, pattern, function, options, cancellable);
+				return yield parent.call_function (pattern, function, type_name, data, address, options, cancellable);
 			}
 		}
 
@@ -2805,8 +2805,8 @@ namespace Frida {
 				owned PatternResultFunc on_result);
 
 			[CCode (has_target = false)]
-			private delegate void CallFunc (string project_root, string entrypoint, string type_name, uint8[] data, uint64 address,
-				uint64 offset, string platform, string arch, string? defines, string? inputs, uint pattern, string function,
+			private delegate void CallFunc (string project_root, string entrypoint, uint pattern, string function, string type_name,
+				uint8[] data, uint64 address, uint64 offset, string platform, string arch, string? defines, string? inputs,
 				owned PatternResultFunc on_result);
 
 			private DescribeFunc? describe;
@@ -2898,11 +2898,11 @@ namespace Frida {
 				inputs, mode, (owned) on_result);
 		}
 
-		private static void executable_patterns_call (string project_root, string entrypoint, string type_name, uint8[] data,
-				uint64 address, uint64 offset, string platform, string arch, string? defines, string? inputs, uint pattern,
-				string function, owned PatternResultFunc on_result) {
-			backend_process.call_pattern_function (project_root, entrypoint, type_name, data, address, offset, platform, arch,
-				defines, inputs, pattern, function, (owned) on_result);
+		private static void executable_patterns_call (string project_root, string entrypoint, uint pattern, string function,
+				string type_name, uint8[] data, uint64 address, uint64 offset, string platform, string arch, string? defines,
+				string? inputs, owned PatternResultFunc on_result) {
+			backend_process.call_pattern_function (project_root, entrypoint, pattern, function, type_name, data, address, offset,
+				platform, arch, defines, inputs, (owned) on_result);
 		}
 
 		private class BackendProcess : Object {
@@ -3231,9 +3231,9 @@ namespace Frida {
 					platform, arch, defines, inputs, mode));
 			}
 
-			public void call_pattern_function (string project_root, string entrypoint, string type_name, uint8[] data,
-					uint64 address, uint64 offset, string platform, string arch, string? defines, string? inputs, uint pattern,
-					string function, owned PatternResultFunc on_result) {
+			public void call_pattern_function (string project_root, string entrypoint, uint pattern, string function,
+					string type_name, uint8[] data, uint64 address, uint64 offset, string platform, string arch, string? defines,
+					string? inputs, owned PatternResultFunc on_result) {
 				try {
 					ensure_started ();
 				} catch (GLib.Error e) {
@@ -3245,8 +3245,8 @@ namespace Frida {
 
 				pending_pattern_requests[request_id] = new PendingPatternRequest ((owned) on_result);
 
-				post_message (make_patterns_call_request (request_id, project_root, entrypoint, type_name, data, address, offset,
-					platform, arch, defines, inputs, pattern, function));
+				post_message (make_patterns_call_request (request_id, project_root, entrypoint, pattern, function, type_name, data,
+					address, offset, platform, arch, defines, inputs));
 			}
 
 			private class PendingPatternRequest {
@@ -3428,9 +3428,9 @@ namespace Frida {
 				return Json.to_string (builder.get_root (), false);
 			}
 
-			private static string make_patterns_call_request (uint id, string project_root, string entrypoint, string type_name,
-					uint8[] data, uint64 address, uint64 offset, string platform, string arch, string? defines, string? inputs,
-					uint pattern, string function) {
+			private static string make_patterns_call_request (uint id, string project_root, string entrypoint, uint pattern,
+					string function, string type_name, uint8[] data, uint64 address, uint64 offset, string platform, string arch,
+					string? defines, string? inputs) {
 				var builder = begin_patterns_data_request ("patterns:call", id, project_root, entrypoint, type_name, data, address,
 					offset, platform, arch, defines, inputs);
 				builder
