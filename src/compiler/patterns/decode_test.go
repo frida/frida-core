@@ -323,6 +323,25 @@ struct Endless {
 	}
 }
 
+func TestDecodeGoesOnPastCutOffPlacement(t *testing.T) {
+	const source = `
+import std.mem;
+struct Holder {
+	std::mem::Section sec = std::mem::create_section("names");
+	char name[] @ 0 in sec;
+	u8 after;
+};
+`
+	module, diagnostics := Compile(source)
+	if len(diagnostics) > 0 {
+		t.Fatal(diagnostics)
+	}
+	holder := Decode(module, Targets[0], findType(module, "Holder"), []byte{7}, 0)
+	if len(holder.Fields) != 2 || holder.Fields[1].Value != integerJSON(7, false) || *holder.Size != 1 || !holder.Truncated {
+		t.Errorf("a placement away from the cursor should not stop what holds it: %s", holder)
+	}
+}
+
 func TestDecodeInputs(t *testing.T) {
 	module, diagnostics := Compile(inputsSource)
 	if len(diagnostics) > 0 {

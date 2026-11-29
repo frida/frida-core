@@ -1486,13 +1486,17 @@ func (f *frame) place(field *Field) error {
 	if node.Truncated {
 		f.value.Truncated = true
 	}
+	advances := (field.Address == nil || f.originOwner) && !field.NoUniqueAddress && field.Section == nil
 	if node.Size == nil {
 		if node.Error != "" {
 			return fmt.Errorf("%s", node.Error)
 		}
-		return errTruncated
+		if advances {
+			return errTruncated
+		}
+		return nil
 	}
-	if (field.Address == nil || f.originOwner) && !field.NoUniqueAddress && field.Section == nil {
+	if advances {
 		f.cursorOwner().cursor = offset + *node.Size
 		if f.bits {
 			f.bitCursor = (offset + *node.Size - f.value.Offset) * 8
