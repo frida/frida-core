@@ -4206,9 +4206,7 @@ namespace Frida.HostSessionTest {
 				 *   --disable-gadget \
 				 *   --disable-server \
 				 *   --disable-portal \
-				 *   --disable-inject \
-				 *   -- \
-				 *   --force-fallback-for=lwip
+				 *   --disable-inject
 				 */
 				if (!GLib.Test.slow ()) {
 					stdout.printf ("<skipping, run in slow mode with iOS device connected> ");

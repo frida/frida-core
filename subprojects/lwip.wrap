@@ -1,8 +1,0 @@
-[wrap-git]
-url = https://github.com/frida-forks/lwip.git
-revision = a19ea68e864c6813f91f90d3a0334533a54fc465
-depth = 1
-
-[provide]
-dependency_names = lwip
-
