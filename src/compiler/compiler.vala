@@ -929,7 +929,13 @@ namespace Frida {
 
 	internal enum PatternDecodeMode {
 		FULL,
-		MEASURE,
+		MEASURE;
+
+#if COMPILER_BACKEND_EMBEDDED_EXECUTABLE || COMPILER_BACKEND_INSTALLED_EXECUTABLE
+		public string to_nick () {
+			return Marshal.enum_to_nick<PatternDecodeMode> (this);
+		}
+#endif
 	}
 
 	/**
