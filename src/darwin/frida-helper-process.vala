@@ -602,8 +602,9 @@ namespace Frida {
 					return false;
 
 				var thin = new Bytes (universal_data[arm64_offset:arm64_offset + arm64_size]);
-				helper = new InstalledHelperFile.for_path (resources.provide ("frida-helper-arm64", thin,
-					Checksum.compute_for_bytes (SHA256, thin), 0700));
+				string digest = Checksum.compute_for_bytes (SHA256, thin);
+				helper = new InstalledHelperFile.for_path (ResourceDirectory.open ({ "frida-helper-arm64 " + digest })
+					.provide ("frida-helper-arm64", thin, digest, 0700));
 				thinned = true;
 
 				return true;
