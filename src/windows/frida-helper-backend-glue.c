@@ -345,9 +345,9 @@ _frida_windows_helper_backend_inject_library_section (guint32 pid, guint32 sourc
   {
     const gchar * name;
 
-    mapper = frida_map_library_section (&dependencies[i], source_handle, target, GUM_MODULE_RESOLVER (resolver), &io_error);
+    mapper = frida_map_library_section (&dependencies[i], source_handle, target, GUM_MODULE_RESOLVER (resolver), NULL);
     if (mapper == NULL)
-      goto propagate_io_error;
+      continue;
     g_ptr_array_add (mappers, mapper);
 
     name = frida_library_section_get_name (&dependencies[i]);

@@ -136,7 +136,8 @@ namespace Frida.Agent {
 					Gum.Cloak.add_range (windows_state.worker_range);
 					if (windows_state.dbghelp_range.size != 0) {
 						Gum.Cloak.add_range (windows_state.dbghelp_range);
-						Gum.Cloak.add_range (windows_state.symsrv_range);
+						if (windows_state.symsrv_range.size != 0)
+							Gum.Cloak.add_range (windows_state.symsrv_range);
 						Gum.Windows.use_dbghelp_modules ((void *) windows_state.dbghelp_range.base_address,
 							(void *) windows_state.symsrv_range.base_address);
 					}
@@ -235,7 +236,8 @@ namespace Frida.Agent {
 						Gum.Cloak.remove_range (windows_state.worker_range);
 						if (windows_state.dbghelp_range.size != 0) {
 							Gum.Cloak.remove_range (windows_state.dbghelp_range);
-							Gum.Cloak.remove_range (windows_state.symsrv_range);
+							if (windows_state.symsrv_range.size != 0)
+								Gum.Cloak.remove_range (windows_state.symsrv_range);
 						}
 					}
 #endif
