@@ -534,6 +534,8 @@ namespace Frida {
 		private static int resume_pipe[2];
 		private static int idle_pipe[2];
 
+		private static Posix.pid_t vm_owner_pid;
+
 		private uint use_count = 0;
 		private Promise<bool>? start_request;
 
@@ -755,6 +757,7 @@ namespace Frida {
 
 			reattach_current_thread_as_daemon ();
 
+			vm_owner_pid = Posix.getpid ();
 			Posix.atexit (destroy_vm_at_exit);
 		}
 
@@ -771,6 +774,8 @@ namespace Frida {
 		}
 
 		private static void destroy_vm_at_exit () {
+			if (Posix.getpid () != vm_owner_pid)
+				return;
 			(*shared_instance.vm)->destroy_java_vm (shared_instance.vm);
 		}
 
