@@ -90,18 +90,47 @@ _frida_pipe_transport_destroy_backend (void * backend)
 {
 }
 
+gchar *
+frida_windows_pipe_transfer_to_process (const gchar * address, void * process, void ** remote_pipe, GError ** error)
+{
+  HANDLE pipe, remote_handle;
+
+  pipe = frida_windows_pipe_open_named_pipe (strstr (address, "name=") + 5, FRIDA_WINDOWS_PIPE_CLIENT, error);
+  if (pipe == INVALID_HANDLE_VALUE)
+    return NULL;
+
+  if (!DuplicateHandle (GetCurrentProcess (), pipe, process, &remote_handle, 0, FALSE,
+      DUPLICATE_SAME_ACCESS | DUPLICATE_CLOSE_SOURCE))
+  {
+    DWORD last_error = GetLastError ();
+    g_set_error (error,
+        G_IO_ERROR,
+        g_io_error_from_win32_error (last_error),
+        "Error transferring named pipe (DuplicateHandle returned 0x%08lx)",
+        last_error);
+    return NULL;
+  }
+
+  *remote_pipe = remote_handle;
+
+  return g_strdup_printf ("pipe:role=client,handle=0x%" G_GSIZE_MODIFIER "x", GPOINTER_TO_SIZE (remote_handle));
+}
+
 void *
 _frida_windows_pipe_create_backend (const gchar * address, GError ** error)
 {
   FridaPipeBackend * backend;
-  const gchar * role, * name;
+  const gchar * role, * handle;
 
   backend = g_slice_new0 (FridaPipeBackend);
 
   role = strstr (address, "role=") + 5;
   backend->role = role[0] == 's' ? FRIDA_WINDOWS_PIPE_SERVER : FRIDA_WINDOWS_PIPE_CLIENT;
-  name = strstr (address, "name=") + 5;
-  backend->pipe = frida_windows_pipe_open_named_pipe (name, backend->role, error);
+  handle = strstr (address, "handle=");
+  if (handle != NULL)
+    backend->pipe = GSIZE_TO_POINTER (g_ascii_strtoull (handle + 7, NULL, 16));
+  else
+    backend->pipe = frida_windows_pipe_open_named_pipe (strstr (address, "name=") + 5, backend->role, error);
   if (backend->pipe != INVALID_HANDLE_VALUE)
   {
     backend->read_complete = CreateEvent (NULL, TRUE, FALSE, NULL);

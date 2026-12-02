@@ -111,6 +111,8 @@ namespace Frida {
 			return _close_backend (backend);
 		}
 
+		public extern static string transfer_to_process (string address, void * process, out void * remote_pipe) throws IOError;
+
 		protected extern static void * _create_backend (string address) throws IOError;
 		protected extern static void _destroy_backend (void * backend);
 		protected extern static bool _close_backend (void * backend) throws IOError;
