@@ -1,5 +1,7 @@
 #include "frida-helper-backend.h"
 
+#include "frida-pipe.h"
+
 #include <gio/gio.h>
 #include <gum/arch-arm64/gumarm64writer.h>
 #include <gum/arch-x86/gumx86writer.h>
@@ -113,9 +115,15 @@ static gboolean frida_remote_worker_context_collect_kernel32_export (const GumEx
 static gboolean frida_file_exists_and_is_readable (const WCHAR * filename);
 
 #ifdef HAVE_MAPPER
+static gboolean frida_process_has_restricted_token (HANDLE process);
+static HANDLE frida_create_loader_token (HANDLE process, GError ** error);
+static void frida_load_runtime_dependencies (GumModuleResolver * resolver);
+static gboolean frida_initialize_winsock (HANDLE process, GumModuleResolver * resolver, HANDLE token, GError ** error);
+static gsize frida_emit_winsock_startup (gpointer code, GumAddress pc, GumAddress wsa_startup, GumAddress wsa_data);
 static GumMapper * frida_map_library_section (const FridaLibrarySection * library, HANDLE source_process, GumNativeProcessMemory * target,
     GumModuleResolver * resolver, GError ** error);
 static const gchar * frida_library_section_get_name (const FridaLibrarySection * library);
+static gchar * frida_transfer_agent_pipe (const gchar * data, HANDLE process, HANDLE * remote_pipe, GError ** error);
 static gsize frida_mapper_worker_context_emit_payload (FridaMapperWorkerContext * ctx, gpointer code);
 #endif
 
@@ -302,7 +310,7 @@ _frida_windows_helper_backend_inject_library_section (guint32 pid, guint32 sourc
   const gchar * failed_operation;
   NTSTATUS nt_status;
   DWORD desired_access, old_protect;
-  HANDLE source_handle = NULL, process_handle = NULL, thread_handle = NULL;
+  HANDLE source_handle = NULL, process_handle = NULL, loader_token = NULL, remote_pipe = NULL, thread_handle = NULL;
   GumNativeProcessMemory * target = NULL;
   GumWindowsModuleResolver * resolver = NULL;
   GPtrArray * mappers = NULL;
@@ -312,6 +320,7 @@ _frida_windows_helper_backend_inject_library_section (guint32 pid, guint32 sourc
   SIZE_T page_size, alloc_size;
   guint code_size;
   gpointer code = NULL, remote_code = NULL, argument;
+  gchar * agent_data = NULL;
   FridaMapperWorkerContext ctx;
   FridaInjectInstance * instance;
 
@@ -337,6 +346,17 @@ _frida_windows_helper_backend_inject_library_section (guint32 pid, guint32 sourc
 
   target = gum_native_process_memory_new_remote (pid, process_handle);
   resolver = gum_windows_module_resolver_new (process_handle);
+
+  if (frida_process_has_restricted_token (process_handle))
+  {
+    loader_token = frida_create_loader_token (process_handle, &io_error);
+    if (loader_token == NULL)
+      goto propagate_io_error;
+    gum_windows_module_resolver_set_impersonation_token (resolver, loader_token);
+    frida_load_runtime_dependencies (GUM_MODULE_RESOLVER (resolver));
+    if (!frida_initialize_winsock (process_handle, GUM_MODULE_RESOLVER (resolver), loader_token, &io_error))
+      goto propagate_io_error;
+  }
 
   memset (&ctx, 0, sizeof (ctx));
 
@@ -367,7 +387,10 @@ _frida_windows_helper_backend_inject_library_section (guint32 pid, guint32 sourc
   /* Executable so debugger can be used to inspect code */
   code = gum_memory_allocate (NULL, page_size, page_size, GUM_PAGE_RWX);
 
-  StringCbCopyA (ctx.entrypoint_data, sizeof (ctx.entrypoint_data), data);
+  agent_data = frida_transfer_agent_pipe (data, process_handle, &remote_pipe, &io_error);
+  if (agent_data == NULL)
+    goto propagate_io_error;
+  StringCbCopyA (ctx.entrypoint_data, sizeof (ctx.entrypoint_data), agent_data);
   ctx.num_libraries = mappers->len;
   for (i = 0; i != (gint) mappers->len; i++)
   {
@@ -482,23 +505,271 @@ beach:
   {
     if (!success && remote_code != NULL)
       VirtualFreeEx (process_handle, remote_code, 0, MEM_RELEASE);
+    if (!success && remote_pipe != NULL)
+      DuplicateHandle (process_handle, remote_pipe, NULL, NULL, 0, FALSE, DUPLICATE_CLOSE_SOURCE);
     if (!success && mappers != NULL)
       g_ptr_array_foreach (mappers, (GFunc) gum_mapper_unmap, NULL);
 
     if (code != NULL)
       gum_memory_free (code, page_size);
 
+    g_free (agent_data);
     g_clear_pointer (&mappers, g_ptr_array_unref);
     g_clear_object (&resolver);
     g_clear_object (&target);
 
     if (thread_handle != NULL)
       CloseHandle (thread_handle);
+    if (loader_token != NULL)
+      CloseHandle (loader_token);
     if (source_handle != NULL)
       CloseHandle (source_handle);
     if (process_handle != NULL)
       CloseHandle (process_handle);
   }
+}
+
+static gboolean
+frida_process_has_restricted_token (HANDLE process)
+{
+  gboolean restricted;
+  HANDLE token;
+
+  if (!OpenProcessToken (process, TOKEN_QUERY, &token))
+    return FALSE;
+
+  restricted = IsTokenRestricted (token);
+
+  CloseHandle (token);
+
+  return restricted;
+}
+
+static HANDLE
+frida_create_loader_token (HANDLE process, GError ** error)
+{
+  HANDLE result = NULL;
+  const gchar * failed_operation;
+  NTSTATUS (NTAPI * query_information_process) (HANDLE, PROCESSINFOCLASS, PVOID, ULONG, PULONG);
+  PROCESS_BASIC_INFORMATION basic_info;
+  HANDLE parent = NULL, parent_token = NULL, restricted_token = NULL, process_token = NULL;
+  guint i;
+  const WELL_KNOWN_SID_TYPE restricting_sid_types[] = {
+    WinWorldSid,
+    WinBuiltinUsersSid,
+    WinAuthenticatedUserSid,
+    WinRestrictedCodeSid,
+  };
+  guint8 restricting_sid_storage[G_N_ELEMENTS (restricting_sid_types)][SECURITY_MAX_SID_SIZE];
+  SID_AND_ATTRIBUTES restricting_sids[G_N_ELEMENTS (restricting_sid_types)];
+  DWORD label_size;
+  TOKEN_MANDATORY_LABEL * label = NULL;
+
+  query_information_process = (gpointer) GetProcAddress (GetModuleHandleW (L"ntdll.dll"), "NtQueryInformationProcess");
+  query_information_process (process, ProcessBasicInformation, &basic_info, sizeof (basic_info), NULL);
+
+  parent = OpenProcess (PROCESS_QUERY_LIMITED_INFORMATION, FALSE, (DWORD) GPOINTER_TO_SIZE (basic_info.Reserved3));
+  CHECK_OS_RESULT (parent, !=, NULL, "OpenProcess");
+
+  CHECK_OS_RESULT (OpenProcessToken (parent, TOKEN_DUPLICATE | TOKEN_QUERY, &parent_token), !=, FALSE, "OpenProcessToken");
+
+  for (i = 0; i != G_N_ELEMENTS (restricting_sid_types); i++)
+  {
+    DWORD sid_size = SECURITY_MAX_SID_SIZE;
+
+    CreateWellKnownSid (restricting_sid_types[i], NULL, restricting_sid_storage[i], &sid_size);
+    restricting_sids[i].Sid = restricting_sid_storage[i];
+    restricting_sids[i].Attributes = 0;
+  }
+
+  CHECK_OS_RESULT (CreateRestrictedToken (parent_token, 0, 0, NULL, 0, NULL, G_N_ELEMENTS (restricting_sids), restricting_sids,
+      &restricted_token), !=, FALSE, "CreateRestrictedToken");
+
+  CHECK_OS_RESULT (DuplicateTokenEx (restricted_token, TOKEN_IMPERSONATE | TOKEN_QUERY | TOKEN_ADJUST_DEFAULT, NULL,
+      SecurityImpersonation, TokenImpersonation, &result), !=, FALSE, "DuplicateTokenEx");
+
+  CHECK_OS_RESULT (OpenProcessToken (process, TOKEN_QUERY, &process_token), !=, FALSE, "OpenProcessToken");
+
+  GetTokenInformation (process_token, TokenIntegrityLevel, NULL, 0, &label_size);
+  label = g_malloc (label_size);
+  CHECK_OS_RESULT (GetTokenInformation (process_token, TokenIntegrityLevel, label, label_size, &label_size), !=, FALSE,
+      "GetTokenInformation");
+
+  CHECK_OS_RESULT (SetTokenInformation (result, TokenIntegrityLevel, label, label_size), !=, FALSE, "SetTokenInformation");
+
+  goto beach;
+
+os_failure:
+  {
+    DWORD os_error = GetLastError ();
+
+    g_set_error (error,
+        FRIDA_ERROR,
+        (os_error == ERROR_ACCESS_DENIED) ? FRIDA_ERROR_PERMISSION_DENIED : FRIDA_ERROR_NOT_SUPPORTED,
+        "Unable to create token for loading dependencies into sandboxed process (%s returned 0x%08lx)",
+        failed_operation, os_error);
+
+    if (result != NULL)
+    {
+      CloseHandle (result);
+      result = NULL;
+    }
+
+    goto beach;
+  }
+beach:
+  {
+    g_free (label);
+
+    if (process_token != NULL)
+      CloseHandle (process_token);
+    if (restricted_token != NULL)
+      CloseHandle (restricted_token);
+    if (parent_token != NULL)
+      CloseHandle (parent_token);
+    if (parent != NULL)
+      CloseHandle (parent);
+
+    return result;
+  }
+}
+
+static void
+frida_load_runtime_dependencies (GumModuleResolver * resolver)
+{
+  const gchar * names[] = {
+    "cryptbase.dll",
+    "mswsock.dll",
+  };
+  guint i;
+
+  for (i = 0; i != G_N_ELEMENTS (names); i++)
+  {
+    GumModule * module = gum_module_resolver_find_module_by_name (resolver, names[i]);
+    g_clear_object (&module);
+  }
+}
+
+static gboolean
+frida_initialize_winsock (HANDLE process, GumModuleResolver * resolver, HANDLE token, GError ** error)
+{
+  gboolean success = FALSE;
+  const gchar * failed_operation;
+  GumModule * ws2_32;
+  GumAddress wsa_startup;
+  SIZE_T page_size;
+  gpointer remote_code = NULL, remote_data, code = NULL;
+  gsize code_size;
+  DWORD old_protect;
+  HANDLE thread = NULL;
+  DWORD result;
+
+  ws2_32 = gum_module_resolver_find_module_by_name (resolver, "ws2_32.dll");
+  wsa_startup = gum_module_find_export_by_name (ws2_32, "WSAStartup");
+  g_object_unref (ws2_32);
+
+  page_size = gum_query_page_size ();
+
+  remote_code = VirtualAllocEx (process, NULL, 2 * page_size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+  CHECK_OS_RESULT (remote_code, !=, NULL, "VirtualAllocEx");
+  remote_data = (guint8 *) remote_code + page_size;
+
+  code = g_malloc (page_size);
+  code_size = frida_emit_winsock_startup (code, GUM_ADDRESS (remote_code), wsa_startup, GUM_ADDRESS (remote_data));
+
+  CHECK_OS_RESULT (WriteProcessMemory (process, remote_code, code, code_size, NULL), !=, 0, "WriteProcessMemory");
+  CHECK_OS_RESULT (VirtualProtectEx (process, remote_code, page_size, PAGE_EXECUTE_READ, &old_protect), !=, 0, "VirtualProtectEx");
+
+  thread = CreateRemoteThread (process, NULL, 0, GUM_POINTER_TO_FUNCPTR (LPTHREAD_START_ROUTINE, remote_code), NULL,
+      CREATE_SUSPENDED, NULL);
+  CHECK_OS_RESULT (thread, !=, NULL, "CreateRemoteThread");
+
+  SetThreadToken (&thread, token);
+  ResumeThread (thread);
+
+  WaitForSingleObject (thread, INFINITE);
+  GetExitCodeThread (thread, &result);
+  if (result != 0)
+    goto winsock_failure;
+
+  success = TRUE;
+  goto beach;
+
+os_failure:
+  {
+    DWORD os_error = GetLastError ();
+
+    g_set_error (error,
+        FRIDA_ERROR,
+        (os_error == ERROR_ACCESS_DENIED) ? FRIDA_ERROR_PERMISSION_DENIED : FRIDA_ERROR_NOT_SUPPORTED,
+        "Unable to initialize Winsock in sandboxed process (%s returned 0x%08lx)",
+        failed_operation, os_error);
+    goto beach;
+  }
+winsock_failure:
+  {
+    g_set_error (error,
+        FRIDA_ERROR,
+        FRIDA_ERROR_NOT_SUPPORTED,
+        "Unable to initialize Winsock in sandboxed process (WSAStartup returned %lu)",
+        result);
+    goto beach;
+  }
+beach:
+  {
+    if (thread != NULL)
+      CloseHandle (thread);
+
+    g_free (code);
+
+    if (remote_code != NULL)
+      VirtualFreeEx (process, remote_code, 0, MEM_RELEASE);
+
+    return success;
+  }
+}
+
+static gsize
+frida_emit_winsock_startup (gpointer code, GumAddress pc, GumAddress wsa_startup, GumAddress wsa_data)
+{
+  gsize code_size;
+#ifdef HAVE_ARM64
+  GumArm64Writer cw;
+
+  gum_arm64_writer_init (&cw, code);
+  cw.pc = pc;
+
+  gum_arm64_writer_put_ldr_reg_address (&cw, ARM64_REG_X0, MAKEWORD (2, 2));
+  gum_arm64_writer_put_ldr_reg_address (&cw, ARM64_REG_X1, wsa_data);
+  gum_arm64_writer_put_ldr_reg_address (&cw, ARM64_REG_X16, wsa_startup);
+  gum_arm64_writer_put_br_reg (&cw, ARM64_REG_X16);
+
+  gum_arm64_writer_flush (&cw);
+  code_size = gum_arm64_writer_offset (&cw);
+  gum_arm64_writer_clear (&cw);
+#else
+  GumX86Writer cw;
+
+  gum_x86_writer_init (&cw, code);
+  cw.pc = pc;
+
+# if GLIB_SIZEOF_VOID_P == 8
+  gum_x86_writer_put_mov_reg_u32 (&cw, GUM_X86_ECX, MAKEWORD (2, 2));
+  gum_x86_writer_put_mov_reg_address (&cw, GUM_X86_RDX, wsa_data);
+  gum_x86_writer_put_mov_reg_address (&cw, GUM_X86_RAX, wsa_startup);
+  gum_x86_writer_put_jmp_reg (&cw, GUM_X86_RAX);
+# else
+  gum_x86_writer_put_call_address_with_arguments (&cw, GUM_CALL_SYSAPI, wsa_startup, 2,
+      GUM_ARG_ADDRESS, (GumAddress) MAKEWORD (2, 2),
+      GUM_ARG_ADDRESS, wsa_data);
+  gum_x86_writer_put_ret_imm (&cw, sizeof (gpointer));
+# endif
+
+  code_size = gum_x86_writer_offset (&cw);
+  gum_x86_writer_clear (&cw);
+#endif
+
+  return code_size;
 }
 
 static GumMapper *
@@ -559,6 +830,41 @@ frida_library_section_get_name (const FridaLibrarySection * library)
   const gchar * separator = strrchr (library->name, '\\');
 
   return (separator != NULL) ? separator + 1 : library->name;
+}
+
+static gchar *
+frida_transfer_agent_pipe (const gchar * data, HANDLE process, HANDLE * remote_pipe, GError ** error)
+{
+  gchar * result = NULL;
+  const gchar * options;
+  gchar * address, * remote_address;
+  GError * pipe_error = NULL;
+
+  if (!g_str_has_prefix (data, "pipe:"))
+    return g_strdup (data);
+
+  options = data + strcspn (data, "|");
+  address = g_strndup (data, options - data);
+
+  remote_address = frida_windows_pipe_transfer_to_process (address, process, remote_pipe, &pipe_error);
+  if (remote_address != NULL)
+  {
+    result = g_strconcat (remote_address, options, NULL);
+  }
+  else
+  {
+    g_set_error (error,
+        FRIDA_ERROR,
+        FRIDA_ERROR_NOT_SUPPORTED,
+        "%s",
+        pipe_error->message);
+    g_error_free (pipe_error);
+  }
+
+  g_free (remote_address);
+  g_free (address);
+
+  return result;
 }
 
 static gsize
