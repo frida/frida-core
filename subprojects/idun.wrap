@@ -1,6 +1,6 @@
 [wrap-git]
 url = https://github.com/frida/idun.git
-revision = 0e4baf62b682815165d9bf0bc3f0293781ea0123
+revision = c4530b4bf2a6f30dfac0df23eb35bd0608641c9a
 depth = 1
 
 [provide]

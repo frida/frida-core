@@ -1,6 +1,6 @@
 [wrap-git]
 url = https://github.com/frida-forks/libgee.git
-revision = 69621d2c665b75c1e064abdecd540ef1749615ee
+revision = a717dd0e2405cfdfb1983a3fdab7165135e2eddf
 depth = 1
 
 [provide]
