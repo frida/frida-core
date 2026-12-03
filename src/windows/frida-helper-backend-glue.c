@@ -89,6 +89,18 @@ struct _FridaRemoteWorkerContext
   gpointer argument;
 };
 
+typedef struct _FridaProcessBasicInformation FridaProcessBasicInformation;
+
+struct _FridaProcessBasicInformation
+{
+  NTSTATUS exit_status;
+  PVOID peb_base_address;
+  ULONG_PTR affinity_mask;
+  LONG base_priority;
+  ULONG_PTR unique_process_id;
+  ULONG_PTR inherited_from_unique_process_id;
+};
+
 typedef struct _RtlClientId RtlClientId;
 
 struct _RtlClientId
@@ -551,7 +563,7 @@ frida_create_loader_token (HANDLE process, GError ** error)
   HANDLE result = NULL;
   const gchar * failed_operation;
   NTSTATUS (NTAPI * query_information_process) (HANDLE, PROCESSINFOCLASS, PVOID, ULONG, PULONG);
-  PROCESS_BASIC_INFORMATION basic_info;
+  FridaProcessBasicInformation basic_info;
   HANDLE parent = NULL, parent_token = NULL, restricted_token = NULL, process_token = NULL;
   guint i;
   const WELL_KNOWN_SID_TYPE restricting_sid_types[] = {
@@ -568,7 +580,7 @@ frida_create_loader_token (HANDLE process, GError ** error)
   query_information_process = (gpointer) GetProcAddress (GetModuleHandleW (L"ntdll.dll"), "NtQueryInformationProcess");
   query_information_process (process, ProcessBasicInformation, &basic_info, sizeof (basic_info), NULL);
 
-  parent = OpenProcess (PROCESS_QUERY_LIMITED_INFORMATION, FALSE, (DWORD) GPOINTER_TO_SIZE (basic_info.Reserved3));
+  parent = OpenProcess (PROCESS_QUERY_LIMITED_INFORMATION, FALSE, (DWORD) basic_info.inherited_from_unique_process_id);
   CHECK_OS_RESULT (parent, !=, NULL, "OpenProcess");
 
   CHECK_OS_RESULT (OpenProcessToken (parent, TOKEN_DUPLICATE | TOKEN_QUERY, &parent_token), !=, FALSE, "OpenProcessToken");
