@@ -18,10 +18,8 @@ namespace Frida {
 		private Gee.HashMap<uint, uint> pid_by_id = new Gee.HashMap<uint, uint> ();
 		private Gee.HashMap<uint, TemporaryFile> blob_file_by_id = new Gee.HashMap<uint, TemporaryFile> ();
 		private uint next_injectee_id = 1;
-#if !HAVE_MAPPER
 		private uint next_blob_id = 1;
 		private bool did_prep_tempdir = false;
-#endif
 
 		public Winjector (WindowsHelper helper, bool close_helper, TemporaryDirectory tempdir) {
 			Object (helper: helper, close_helper: close_helper, tempdir: tempdir);
@@ -59,9 +57,12 @@ namespace Frida {
 		public async uint inject_library_blob (uint pid, Bytes blob, string entrypoint, string data, Cancellable? cancellable)
 				throws Error, IOError {
 #if HAVE_MAPPER
-			return yield inject_library_section (pid, new AgentResource ("blob.dll", blob),
-				new Gee.ArrayList<AgentResource> (), entrypoint, data, cancellable);
-#else
+			try {
+				return yield inject_library_section (pid, new AgentResource ("blob.dll", blob),
+					new Gee.ArrayList<AgentResource> (), entrypoint, data, cancellable);
+			} catch (Error.NOT_SUPPORTED e) {
+			}
+#endif
 			ensure_tempdir_prepared ();
 			var name = "blob%u.dll".printf (next_blob_id++);
 			var file = new TemporaryFile.from_stream (name, new MemoryInputStream.from_bytes (blob), tempdir);
@@ -71,16 +72,18 @@ namespace Frida {
 			blob_file_by_id[id] = file;
 
 			return id;
-#endif
 		}
 
 		public async uint inject_library_resource (uint pid, AgentDescriptor agent, string entrypoint, string data,
 				Cancellable? cancellable) throws Error, IOError {
 #if HAVE_MAPPER
 			string arch = arch_name_from_pid (pid);
-			return yield inject_library_section (pid, agent.get_agent_for (arch), agent.get_dependencies_for (arch),
-				entrypoint, data, cancellable);
-#else
+			try {
+				return yield inject_library_section (pid, agent.get_agent_for (arch), agent.get_dependencies_for (arch),
+					entrypoint, data, cancellable);
+			} catch (Error.NOT_SUPPORTED e) {
+			}
+#endif
 			ensure_tempdir_prepared ();
 
 			var dependencies = new Gee.ArrayList<string> ();
@@ -89,7 +92,6 @@ namespace Frida {
 
 			return yield inject_library_file_with_template (pid, agent.get_path_template (), entrypoint, data,
 				dependencies.to_array (), cancellable);
-#endif
 		}
 
 #if HAVE_MAPPER
@@ -107,7 +109,6 @@ namespace Frida {
 		}
 #endif
 
-#if !HAVE_MAPPER
 		private void ensure_tempdir_prepared () throws Error {
 			if (did_prep_tempdir)
 				return;
@@ -117,7 +118,6 @@ namespace Frida {
 
 			did_prep_tempdir = true;
 		}
-#endif
 
 		public async void demonitor (uint id, Cancellable? cancellable) throws Error, IOError {
 			throw new Error.NOT_SUPPORTED ("Not supported on this OS");
