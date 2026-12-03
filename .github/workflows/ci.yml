@@ -702,7 +702,7 @@ jobs:
           - { arch: arm64, runner: windows-11-arm, msvc-arch: arm64, vcpkg-triplet: arm64-windows-release, opts: "'-Dfrida-gum:v8=disabled'" }
       fail-fast: false
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 120
+    timeout-minutes: 180
     steps:
       - name: Check out repo
         uses: actions/checkout@v6
@@ -734,8 +734,8 @@ jobs:
         id: vcpkg-cache
         uses: actions/cache/restore@v5
         with:
-          path: C:\vcpkg\installed
-          key: vcpkg-${{ matrix.vcpkg-triplet }}-v5
+          path: ${{ runner.workspace }}/vcpkg-installed
+          key: vcpkg-${{ matrix.vcpkg-triplet }}-v6
 
       - name: Install dependencies via vcpkg
         if: steps.vcpkg-cache.outputs.cache-hit != 'true'
@@ -743,20 +743,21 @@ jobs:
           vcpkg install
           --overlay-triplets=${{ github.workspace }}/.github/vcpkg-triplets
           --triplet ${{ matrix.vcpkg-triplet }}
+          --x-install-root=${{ runner.workspace }}/vcpkg-installed
           glib json-glib libsoup
 
       - name: Save vcpkg cache
         if: steps.vcpkg-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v5
         with:
-          path: C:\vcpkg\installed
-          key: vcpkg-${{ matrix.vcpkg-triplet }}-v5
+          path: ${{ runner.workspace }}/vcpkg-installed
+          key: vcpkg-${{ matrix.vcpkg-triplet }}-v6
 
       - name: Set up vcpkg environment
         shell: bash
         run: |
           TRIPLET="${{ matrix.vcpkg-triplet }}"
-          VCPKG_PREFIX="C:/vcpkg/installed/$TRIPLET"
+          VCPKG_PREFIX="$(cygpath -m '${{ runner.workspace }}')/vcpkg-installed/$TRIPLET"
           echo "$VCPKG_PREFIX/tools/pkgconf" >> $GITHUB_PATH
           echo "$VCPKG_PREFIX/bin" >> $GITHUB_PATH
           echo "$VCPKG_PREFIX/tools" >> $GITHUB_PATH
