@@ -2002,6 +2002,9 @@ namespace Frida {
 		}
 
 		private async bool init_async (int io_priority, Cancellable? cancellable) throws Error, IOError {
+			if (on_init == INTERRUPT && query_frozen (pid))
+				throw new Error.INVALID_OPERATION ("Unable to attach to process frozen by the cgroup freezer");
+
 			PtraceOptions options = PtraceOptions.TRACESYSGOOD | PtraceOptions.TRACEEXEC;
 
 			bool was_stopped = seize_supported && query_process_state (tid) == 'T';
@@ -2071,6 +2074,29 @@ namespace Frida {
 			return true;
 		}
 
+		private static bool query_frozen (uint pid) {
+			try {
+				string cgroup;
+				FileUtils.get_contents ("/proc/%u/cgroup".printf (pid), out cgroup);
+
+				string? unified_path = null;
+				foreach (unowned string line in cgroup.split ("\n")) {
+					if (line.has_prefix ("0::")) {
+						unified_path = line.substring (3);
+						break;
+					}
+				}
+				if (unified_path == null)
+					return false;
+
+				string events;
+				FileUtils.get_contents ("/sys/fs/cgroup%s/cgroup.events".printf (unified_path), out events);
+				return "frozen 1" in events.split ("\n");
+			} catch (FileError e) {
+			}
+			return false;
+		}
+
 		private static char query_process_state (uint tid) {
 			try {
 				string stat;
@@ -2120,6 +2146,20 @@ namespace Frida {
 
 		public void resume () throws Error {
 			ptrace (CONT, tid);
+		}
+
+		public async void restore_saved_registers () {
+			try {
+				set_regs (saved_regs);
+				return;
+			} catch (Error e) {
+			}
+
+			try {
+				yield suspend (null);
+				set_regs (saved_regs);
+			} catch (GLib.Error e) {
+			}
 		}
 
 		public void step () throws Error {
@@ -2758,22 +2798,16 @@ namespace Frida {
 			int sig = -1;
 			var result_regs = GPRegs ();
 			session.set_regs (regs);
-			bool restored = false;
 			try {
 				session.resume ();
 				sig = yield session.wait_for_signals ({ SEGV, STOP }, cancellable);
 
 				session.get_regs (&result_regs);
 
-				restored = true;
 				session.set_regs (session.saved_registers);
-			} finally {
-				if (!restored) {
-					try {
-						session.set_regs (session.saved_registers);
-					} catch (Error e) {
-					}
-				}
+			} catch (GLib.Error e) {
+				yield session.restore_saved_registers ();
+				throw_api_error (e);
 			}
 
 			RemoteCallStatus status = (result_regs.program_counter == DUMMY_RETURN_ADDRESS)
