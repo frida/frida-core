@@ -35,6 +35,7 @@ namespace Frida {
 		public abstract async void resume (uint pid, Cancellable? cancellable) throws Error, IOError;
 		public abstract async void kill_process (uint pid, Cancellable? cancellable) throws Error, IOError;
 		public abstract async void kill_application (string identifier, Cancellable? cancellable) throws Error, IOError;
+		public abstract async uint lookup_pid (string identifier, Cancellable? cancellable) throws Error, IOError;
 
 		public abstract async uint inject_library_file (uint pid, string path, string entrypoint, string data,
 			Cancellable? cancellable) throws Error, IOError;
@@ -79,6 +80,7 @@ namespace Frida {
 		public abstract async void resume (uint pid, Cancellable? cancellable) throws GLib.Error;
 		public abstract async void kill_process (uint pid, Cancellable? cancellable) throws GLib.Error;
 		public abstract async void kill_application (string identifier, Cancellable? cancellable) throws GLib.Error;
+		public abstract async uint lookup_pid (string identifier, Cancellable? cancellable) throws GLib.Error;
 
 		public abstract async uint inject_library_file (uint pid, string path, string entrypoint, string data,
 			Cancellable? cancellable) throws GLib.Error;

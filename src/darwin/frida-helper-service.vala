@@ -208,6 +208,10 @@ namespace Frida {
 			yield backend.kill_application (identifier, cancellable);
 		}
 
+		public async uint lookup_pid (string identifier, Cancellable? cancellable) throws Error, IOError {
+			return yield backend.lookup_pid (identifier, cancellable);
+		}
+
 		public async uint inject_library_file (uint pid, string path, string entrypoint, string data, Cancellable? cancellable)
 				throws Error, IOError {
 			return yield backend.inject_library_file (pid, path, entrypoint, data, cancellable);
