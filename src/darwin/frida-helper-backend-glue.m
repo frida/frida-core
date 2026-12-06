@@ -1630,6 +1630,22 @@ beach:
   return prewarm_active;
 }
 
+guint
+_frida_darwin_helper_backend_lookup_pid (const gchar * identifier)
+{
+  gint pid;
+  NSAutoreleasePool * pool;
+
+  pool = [[NSAutoreleasePool alloc] init];
+
+  pid = [[_frida_get_springboard_api ()->FBSSystemService sharedService]
+      pidForApplication:[NSString stringWithUTF8String:identifier]];
+
+  [pool release];
+
+  return MAX (pid, 0);
+}
+
 static guint8 *
 frida_skip_string (guint8 * cursor, guint8 * end)
 {
@@ -1746,6 +1762,12 @@ _frida_darwin_helper_backend_kill_process (guint pid)
 
 guint
 _frida_darwin_helper_backend_kill_application (const gchar * identifier)
+{
+  return 0;
+}
+
+guint
+_frida_darwin_helper_backend_lookup_pid (const gchar * identifier)
 {
   return 0;
 }

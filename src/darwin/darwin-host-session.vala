@@ -395,6 +395,7 @@ namespace Frida {
 
 		private LaunchdAgent launchd_agent;
 
+		private bool launchd_agent_available = true;
 		private bool spawn_gating_enabled = false;
 		private Gee.HashMap<string, Promise<uint>> spawn_requests = new Gee.HashMap<string, Promise<uint>> ();
 		private Gee.HashMap<uint, HostSpawnInfo?> pending_spawn = new Gee.HashMap<uint, HostSpawnInfo?> ();
@@ -503,25 +504,22 @@ namespace Frida {
 
 			uint pid = 0;
 			try {
-				yield launchd_agent.prepare_for_launch (identifier, cancellable);
+				if (launchd_agent_available)
+					yield prepare_launchd_agent_for_launch (identifier, cancellable);
 
 				yield helper.launch (identifier, options, cancellable);
 
-				var timeout = new TimeoutSource.seconds (20);
-				timeout.set_callback (() => {
-					request.reject (new Error.TIMED_OUT ("Unexpectedly timed out while waiting for app to launch"));
-					return false;
-				});
-				timeout.attach (MainContext.get_thread_default ());
-				try {
-					pid = yield request.future.wait_async (cancellable);
-				} finally {
-					timeout.destroy ();
+				if (launchd_agent_available) {
+					pid = yield wait_for_launchd_agent_to_capture (request, cancellable);
+				} else {
+					pid = yield wait_for_application_pid (identifier, cancellable);
+					spawn_requests.unset (identifier);
 				}
 
 				helper.notify_launch_completed.begin (identifier, pid, io_cancellable);
 			} catch (GLib.Error e) {
-				launchd_agent.cancel_launch.begin (identifier, io_cancellable);
+				if (launchd_agent_available)
+					launchd_agent.cancel_launch.begin (identifier, io_cancellable);
 
 				if (!spawn_requests.unset (identifier)) {
 					var pending_pid = request.future.value;
@@ -533,6 +531,61 @@ namespace Frida {
 			}
 
 			return pid;
+		}
+
+		private async void prepare_launchd_agent_for_launch (string identifier, Cancellable? cancellable)
+				throws Error, IOError {
+			try {
+				yield launchd_agent.prepare_for_launch (identifier, cancellable);
+			} catch (Error e) {
+				if (!(e is Error.PERMISSION_DENIED || e is Error.NOT_SUPPORTED))
+					throw e;
+				launchd_agent_available = false;
+			}
+		}
+
+		private async uint wait_for_launchd_agent_to_capture (Promise<uint> request, Cancellable? cancellable)
+				throws Error, IOError {
+			var timeout = new TimeoutSource.seconds (20);
+			timeout.set_callback (() => {
+				request.reject (new Error.TIMED_OUT ("Unexpectedly timed out while waiting for app to launch"));
+				return false;
+			});
+			timeout.attach (MainContext.get_thread_default ());
+			try {
+				return yield request.future.wait_async (cancellable);
+			} finally {
+				timeout.destroy ();
+			}
+		}
+
+		private async uint wait_for_application_pid (string identifier, Cancellable? cancellable) throws Error, IOError {
+			var deadline = get_monotonic_time () + 5 * TimeSpan.SECOND;
+			while (true) {
+				uint pid = yield helper.lookup_pid (identifier, cancellable);
+				if (pid != 0)
+					return pid;
+
+				if (get_monotonic_time () >= deadline)
+					throw new Error.TIMED_OUT ("Unexpectedly timed out while waiting for app to launch");
+
+				var main_context = MainContext.get_thread_default ();
+
+				var timeout_source = new TimeoutSource (20);
+				timeout_source.set_callback (wait_for_application_pid.callback);
+				timeout_source.attach (main_context);
+
+				var cancel_source = new CancellableSource (cancellable);
+				cancel_source.set_callback (wait_for_application_pid.callback);
+				cancel_source.attach (main_context);
+
+				yield;
+
+				cancel_source.destroy ();
+				timeout_source.destroy ();
+
+				cancellable.set_error_if_cancelled ();
+			}
 		}
 
 		public async bool try_resume (uint pid, Cancellable? cancellable) throws Error, IOError {

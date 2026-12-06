@@ -357,6 +357,10 @@ namespace Frida {
 				process_killed (killed_pid);
 		}
 
+		public async uint lookup_pid (string identifier, Cancellable? cancellable) throws Error, IOError {
+			return _lookup_pid (identifier);
+		}
+
 		public async uint inject_library_file (uint pid, string path, string entrypoint, string data, Cancellable? cancellable)
 				throws Error, IOError {
 			return yield _inject (pid, path, null, entrypoint, data, cancellable);
@@ -682,6 +686,7 @@ namespace Frida {
 		public extern static void resume_process_fast (uint task) throws Error;
 		protected extern static void _kill_process (uint pid);
 		protected extern static uint _kill_application (string identifier);
+		protected extern static uint _lookup_pid (string identifier);
 		public extern static string path_for_pid (uint pid) throws Error;
 		public extern static bool is_application_process (uint pid);
 		protected extern void * _create_spawn_instance (uint pid);
