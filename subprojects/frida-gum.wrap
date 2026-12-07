@@ -1,6 +1,6 @@
 [wrap-git]
 url = https://github.com/frida/frida-gum.git
-revision = cd7feceaba34b5ae7127e2f7d2c99cde48620bc4
+revision = 17.31.1
 depth = 1
 
 [provide]
