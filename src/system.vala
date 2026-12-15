@@ -243,7 +243,8 @@ namespace Frida {
 		private void claim () {
 			try {
 				file_lock = FileLock.open (Path.build_filename (file.get_path (), LOCK_NAME), true);
-				file_lock.acquire (EXCLUSIVE, false);
+				if (file_lock != null)
+					file_lock.acquire (EXCLUSIVE, false);
 			} catch (Error e) {
 				file_lock = null;
 			}
