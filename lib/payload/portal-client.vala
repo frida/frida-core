@@ -180,7 +180,11 @@ namespace Frida {
 			var transport = (certificate != null) ? WebServiceTransport.TLS : WebServiceTransport.PLAIN;
 			string? origin = null;
 
-			stream = yield negotiate_connection (stream, transport, host, origin, io_cancellable);
+			string host_header = host;
+			if (socket.get_family () == UNIX)
+				host_header = "lolcathost";
+
+			stream = yield negotiate_connection (stream, transport, host_header, origin, io_cancellable);
 
 			connection = yield new DBusConnection (stream, null, DELAY_MESSAGE_PROCESSING, null, io_cancellable);
 			connection.on_closed.connect (on_connection_closed);

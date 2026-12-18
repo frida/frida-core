@@ -133,6 +133,8 @@ namespace Frida {
 
 			var transport = (certificate != null) ? WebServiceTransport.TLS : WebServiceTransport.PLAIN;
 			string host = (raw_address != null) ? raw_address : "lolcathost";
+			if (family == UNIX)
+				host = "lolcathost";
 
 			connecting ("Negotiating the connection", 0.5);
 			stream = yield negotiate_connection (stream, transport, host, origin, cancellable);
