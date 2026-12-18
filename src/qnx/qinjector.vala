@@ -50,6 +50,8 @@ namespace Frida {
 		public async uint inject_library_file (uint pid, string path, string entrypoint, string data, Cancellable? cancellable)
 				throws Error, IOError {
 			var id = _do_inject (pid, path, entrypoint, data, resource_store.tempdir.path);
+			if (id == 0)
+				throw new Error.INVALID_OPERATION ("Unable to inject into process %u", pid);
 
 			yield establish_session (id, pid);
 
