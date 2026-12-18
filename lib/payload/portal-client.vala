@@ -340,7 +340,8 @@ namespace Frida {
 		private void unregister_session (LiveAgentSession session) {
 			var id = session.registration_id;
 			if (id != 0) {
-				connection.unregister_object (id);
+				if (connection != null)
+					connection.unregister_object (id);
 				session.registration_id = 0;
 			}
 		}
