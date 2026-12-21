@@ -241,9 +241,10 @@ namespace Frida {
 		var request = new StringBuilder.sized (256);
 		request.append ("GET /ws HTTP/1.1\r\n");
 		string protocol = (transport == TLS) ? "wss" : "ws";
+		bool is_unix_socket = host.has_prefix ("unix:");
 		NetworkAddress addr;
 		try {
-			addr = NetworkAddress.parse (host, 0);
+			addr = NetworkAddress.parse (is_unix_socket ? "lolcathost" : host, 0);
 		} catch (GLib.Error e) {
 			throw new Error.INVALID_ARGUMENT ("%s", e.message);
 		}
