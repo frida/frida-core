@@ -8,6 +8,10 @@
 #else
 # include <signal.h>
 #endif
+#include "frida-jslib.h"
+
+#include <gmodule.h>
+#include <gumjs/gumscriptapi.h>
 #include <gumjs/gumscriptbackend.h>
 #if defined (HAVE_GIOAPPLE)
 # include <gioapple.h>
@@ -19,8 +23,32 @@
 static void frida_parse_apple_parameters (const gchar * apple[], gboolean * found_range, GumMemoryRange * range, gchar ** config_data);
 #endif
 
+static FridaJslibApi * frida_jslib_host_api_new (const char * name);
+static void frida_jslib_host_api_add_function (FridaJslibApi * api, const char * name, const char * arg_types,
+    FridaJslibType retval_type, FridaJslibFunc func, void * user_data);
+static void frida_jslib_host_api_set_prelude (FridaJslibApi * api, const char * source);
+static void frida_jslib_host_api_publish (FridaJslibApi * api);
+static void frida_jslib_host_set_error (void ** error, const char * message);
+
 static gpointer run_worker_loop (gpointer data);
 static gboolean stop_worker_loop (gpointer data);
+
+/* The jslib types are copies of Gum's, so that jslib authors do not need Gum headers. They must stay in step. */
+G_STATIC_ASSERT (sizeof (FridaJslibValue) == sizeof (GumScriptApiValue));
+G_STATIC_ASSERT (G_STRUCT_OFFSET (FridaJslibValue, b) == G_STRUCT_OFFSET (GumScriptApiValue, b));
+G_STATIC_ASSERT ((int) FRIDA_JSLIB_VOID == (int) GUM_SCRIPT_API_VOID);
+G_STATIC_ASSERT ((int) FRIDA_JSLIB_POINTER == (int) GUM_SCRIPT_API_POINTER);
+
+static const FridaJslibHost frida_jslib_host =
+{
+  .size = sizeof (FridaJslibHost),
+  .abi_version = FRIDA_JSLIB_ABI_VERSION,
+  .api_new = frida_jslib_host_api_new,
+  .api_add_function = frida_jslib_host_api_add_function,
+  .api_set_prelude = frida_jslib_host_api_set_prelude,
+  .api_publish = frida_jslib_host_api_publish,
+  .set_error = frida_jslib_host_set_error,
+};
 
 static GumThreadId worker_tid;
 static GThread * worker_thread;
@@ -244,6 +272,76 @@ void
 frida_gadget_log_warning (const gchar * message)
 {
   g_warning ("%s", message);
+}
+
+gboolean
+frida_gadget_jslib_load (const gchar * path, gchar ** error_message)
+{
+  GModule * module;
+  FridaJslibInitFunc init;
+
+  *error_message = NULL;
+
+  module = g_module_open (path, G_MODULE_BIND_LAZY | G_MODULE_BIND_LOCAL);
+  if (module == NULL)
+  {
+    *error_message = g_strdup (g_module_error ());
+    return FALSE;
+  }
+
+  if (!g_module_symbol (module, "frida_jslib_init", (gpointer *) &init))
+  {
+    *error_message = g_strdup ("missing frida_jslib_init()");
+    g_module_close (module);
+    return FALSE;
+  }
+
+  /* Scripts keep pointers into the library for as long as they live, so it must never be unloaded. */
+  g_module_make_resident (module);
+
+  init (&frida_jslib_host);
+
+  return TRUE;
+}
+
+static FridaJslibApi *
+frida_jslib_host_api_new (const char * name)
+{
+  return (FridaJslibApi *) gum_script_api_new (name);
+}
+
+static void
+frida_jslib_host_api_add_function (FridaJslibApi * api,
+                                   const char * name,
+                                   const char * arg_types,
+                                   FridaJslibType retval_type,
+                                   FridaJslibFunc func,
+                                   void * user_data)
+{
+  /* The signatures differ only in a pointer type, so the calling convention is the same. */
+  gum_script_api_add_function ((GumScriptApi *) api, name, arg_types, (GumScriptApiType) retval_type,
+      (GumScriptApiFunc) func, user_data);
+}
+
+static void
+frida_jslib_host_api_set_prelude (FridaJslibApi * api,
+                                  const char * source)
+{
+  gum_script_api_set_prelude ((GumScriptApi *) api, source);
+}
+
+static void
+frida_jslib_host_api_publish (FridaJslibApi * api)
+{
+  gum_script_api_registry_add (gum_script_api_registry_obtain (), (GumScriptApi *) api);
+  gum_script_api_unref ((GumScriptApi *) api);
+}
+
+static void
+frida_jslib_host_set_error (void ** error,
+                            const char * message)
+{
+  g_set_error_literal ((GError **) error, g_quark_from_static_string ("frida-jslib-error-quark"), 0, message);
 }
 
 #ifdef HAVE_DARWIN
