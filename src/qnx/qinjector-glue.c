@@ -599,8 +599,11 @@ frida_remote_alloc (pid_t pid, size_t size, int prot, GError ** error)
   if (!frida_remote_call (pid, function, args, G_N_ELEMENTS (args), &retval, error))
     return 0;
 
-  if (retval == G_GUINT64_CONSTANT (0xffffffffffffffff))
+  if (retval == GUM_ADDRESS (MAP_FAILED))
+  {
+    g_set_error (error, G_IO_ERROR, G_IO_ERROR_FAILED, "remote_alloc failed on pid: %d, mmap() returned MAP_FAILED", pid);
     return 0;
+  }
 
   return retval;
 }
@@ -648,6 +651,9 @@ frida_remote_pthread_create (pid_t pid, GumAddress remote_address, GError ** err
   if (!frida_remote_call (pid, function, args, G_N_ELEMENTS (args), &retval, error))
     return -1;
 
+  if (retval != 0)
+    g_set_error (error, G_IO_ERROR, G_IO_ERROR_FAILED, "remote_pthread_create failed on pid: %d, error: %d", pid, (int) retval);
+
   return retval;
 }
 
@@ -671,6 +677,9 @@ frida_remote_msync (pid_t pid, GumAddress remote_address, gint size, gint flags,
   if (!frida_remote_call (pid, function, args, G_N_ELEMENTS (args), &retval, error))
     return -1;
 
+  if (retval != 0)
+    g_set_error (error, G_IO_ERROR, G_IO_ERROR_FAILED, "remote_msync failed on pid: %d", pid);
+
   return retval;
 }
 
@@ -684,7 +693,10 @@ frida_remote_write (pid_t pid, GumAddress remote_address, gconstpointer data, gs
   sprintf (as_path, "/proc/%d/as", pid);
   fd = open (as_path, O_RDWR);
   if (fd == -1)
+  {
+    g_set_error (error, G_IO_ERROR, G_IO_ERROR_FAILED, "remote_write failed to open process %d, errno: %d", pid, errno);
     return FALSE;
+  }
 
   result = frida_remote_write_fd (fd, remote_address, data, size, error);
 
@@ -758,7 +770,7 @@ frida_remote_call (pid_t pid, GumAddress func, const GumAddress * args, gint arg
   CHECK_OS_RESULT (ret, ==, EOK, "DCMD_PROC_STOP");
 
   if (status.state == STATE_DEAD)
-    goto beach;
+    goto process_died;
 
   if (status.state != STATE_STOPPED)
   {
@@ -780,7 +792,7 @@ frida_remote_call (pid_t pid, GumAddress func, const GumAddress * args, gint arg
     ret = devctl (fd, DCMD_PROC_WAITSTOP, &status, sizeof (status), 0);
     CHECK_OS_RESULT (ret, ==, EOK, "DCMD_PROC_WAITSTOP");
     if (status.why == _DEBUG_WHY_TERMINATED)
-      goto beach;
+      goto process_died;
 
     /*
      * We need the extra PROC_STOP because status.state is not
@@ -901,6 +913,13 @@ beach:
   close (fd);
 
   return success;
+
+process_died:
+  {
+    close (fd);
+    g_set_error (error, FRIDA_ERROR, FRIDA_ERROR_PROCESS_NOT_FOUND, "Process %d exited during injection", pid);
+    return FALSE;
+  }
 
 os_failure:
   {
