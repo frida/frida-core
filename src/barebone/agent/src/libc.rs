@@ -174,7 +174,7 @@ pub extern "C" fn __clear_cache(start: *const u8, end: *const u8) {
             at += data_line;
         }
     }
-    unsafe { core::arch::asm!("dsb ish", options(nomem, nostack)) };
+    unsafe { core::arch::asm!("dsb ish", options(nostack)) };
 
     if !code_is_coherent {
         let mut at = start as usize & !(code_line - 1);
@@ -182,10 +182,10 @@ pub extern "C" fn __clear_cache(start: *const u8, end: *const u8) {
             unsafe { core::arch::asm!("ic ivau, {}", in(reg) at, options(nostack)) };
             at += code_line;
         }
-        unsafe { core::arch::asm!("dsb ish", options(nomem, nostack)) };
+        unsafe { core::arch::asm!("dsb ish", options(nostack)) };
     }
 
-    unsafe { core::arch::asm!("isb", options(nomem, nostack)) };
+    unsafe { core::arch::asm!("isb", options(nostack)) };
 }
 
 fn sbrk_impl(incr: isize) -> *mut u8 {
