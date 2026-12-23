@@ -915,7 +915,7 @@ pub fn forget_what_the_cache_holds(address: u64, len: usize) {
         unsafe { core::arch::asm!("dc civac, {}", in(reg) at, options(nostack)) };
         at += line;
     }
-    unsafe { core::arch::asm!("dsb sy", "isb", options(nomem, nostack)) };
+    unsafe { core::arch::asm!("dsb sy", "isb", options(nostack)) };
 }
 
 #[cfg(feature = "xnu-kext")]
