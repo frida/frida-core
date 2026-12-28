@@ -933,6 +933,20 @@ if get_option('devkits').length() != 0
     static_lib_prefix = ''
     static_lib_suffix = '.lib'
     devkit_options += ['--lib', '>>>', lib, '<<<']
+    # The GNU binutils tools are absent under MSVC, but their LLVM twins ship
+    # with clang. Hand them to mkdevkit so the devkit still applies the
+    # third-party symbol prefix (devkit_symbol_scope=prefixed): without them
+    # every third-party symbol (sqlite3, brotli, zlib, ...) leaks into the
+    # devkit archive with its original name, which collides when frida-core is
+    # embedded next to another copy of the same library.
+    llvm_nm = find_program('llvm-nm', required: false)
+    llvm_objcopy = find_program('llvm-objcopy', required: false)
+    if llvm_nm.found() and llvm_objcopy.found()
+      devkit_options += [
+        '--nm', '>>>', llvm_nm, '<<<',
+        '--objcopy', '>>>', llvm_objcopy, '<<<',
+      ]
+    endif
   else
     static_lib_prefix = 'lib'
     static_lib_suffix = '.a'
