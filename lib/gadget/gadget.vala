@@ -20,6 +20,12 @@ namespace Frida.Gadget {
 			default = ScriptRuntime.DEFAULT;
 		}
 
+		public string[] jslibs {
+			get;
+			set;
+			default = new string[0];
+		}
+
 		public Gum.CodeSigningPolicy code_signing {
 			get;
 			set;
@@ -405,6 +411,8 @@ namespace Frida.Gadget {
 
 		Gum.Cloak.add_range (location.range);
 
+		load_jslibs (config, location);
+
 		interceptor = Gum.Interceptor.obtain ();
 		interceptor.begin_transaction ();
 
@@ -707,6 +715,19 @@ namespace Frida.Gadget {
 			return (Config) Json.gobject_from_data (typeof (Config), config_data);
 		} catch (GLib.Error e) {
 			throw new Error.INVALID_ARGUMENT ("Invalid config: %s", e.message);
+		}
+	}
+
+	/*
+	 * Scripts only see the jslibs that were registered before they were created, so this must run before the first
+	 * controller starts. It also has to run on this thread: we may be inside the dynamic loader's initializer, which
+	 * a dlopen() from the Gadget's worker thread would deadlock against.
+	 */
+	private void load_jslibs (Config config, Location location) {
+		foreach (var path in config.jslibs) {
+			string? error_message;
+			if (!JsLib.load (location.resolve_asset_path (path), out error_message))
+				log_warning ("Unable to load jslib %s: %s".printf (path, error_message));
 		}
 	}
 
@@ -2154,6 +2175,11 @@ namespace Frida.Gadget {
 		private extern void break_and_resume ();
 		private extern void break_and_detach ();
 #endif
+	}
+
+	namespace JsLib {
+		[CCode (cname = "frida_gadget_jslib_load")]
+		private extern bool load (string path, out string? error_message);
 	}
 
 	private extern void log_info (string message);
